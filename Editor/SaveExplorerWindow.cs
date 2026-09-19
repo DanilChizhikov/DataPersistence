@@ -1,0 +1,460 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.UIElements;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace DTech.DataPersistence.Editor
+{
+	internal sealed class SaveExplorerWindow : EditorWindow
+	{
+		private const string Title = "Save Explorer";
+		private const string MenuPath = "Window/DTech/Data Persistence/Saves";
+		private const string UxmlName = "SaveExplorerWindow";
+		private const string USSName = "SaveExplorerWindow";
+		private const string LogPrefix = "[DataPersistence]";
+		private const string SplitPxKey = "DataPersistence.SaveExplorer.SplitPx";
+		private const string SourceFilterKey = "DataPersistence.SaveExplorer.SourceFilter";
+		private const string ShowSystemKey = "DataPersistence.SaveExplorer.ShowSystemKeys";
+		private const string ExtensionsKey = "DataPersistence.SaveExplorer.Extensions";
+		private const string AllExtensionsKey = "DataPersistence.SaveExplorer.AllExtensions";
+		private const string DefaultExtensions = "bin,save,json,dat";
+		
+		private const float DefaultSplitWidth = 300f;
+		private const float MinSplitWidth = 160f;
+		
+		private const int SourceFilterAll = 0;
+		private const int SourceFilterFile = 1;
+		private const int SourceFilterPrefs = 2;
+		
+		private static readonly string[] _knownExtensions = { "bin", "save", "json", "dat", "txt" };
+		
+		private readonly List<string> _extensions = new List<string>();
+
+		[SerializeField] private string _pendingKey;
+		[SerializeField] private string _pendingBuffer;
+		[SerializeField] private int _pendingSource;
+		[SerializeField] private int _pendingMode;
+		[SerializeField] private bool _hasPendingBuffer;
+
+		private TwoPaneSplitView _splitter;
+		private ListView _list;
+		private Label _emptyHint;
+		private Label _footerLabel;
+		private Label _noticeLabel;
+		private TextField _passwordField;
+		private ToolbarToggle _showPasswordToggle;
+		private ToolbarToggle _systemToggle;
+		private ToolbarSearchField _searchField;
+		private ToolbarMenu _sourceMenu;
+		private ToolbarMenu _extMenu;
+		private SaveListController _listController;
+		private SaveDetailPanel _detailPanel;
+		private int _sourceFilter = SourceFilterAll;
+		private bool _showSystemKeys;
+		private bool _allExtensions;
+		private string _notice = string.Empty;
+
+		[MenuItem(MenuPath)]
+		public static void Open()
+		{
+			SaveExplorerWindow window = GetWindow<SaveExplorerWindow>();
+			window.titleContent = new GUIContent(Title);
+			window.minSize = new Vector2(640f, 480f);
+			window.Show();
+		}
+
+		private void OnEnable()
+		{
+			EditorApplication.playModeStateChanged += PlayModeStateChangedHandler;
+		}
+
+		private void OnDisable()
+		{
+			EditorApplication.playModeStateChanged -= PlayModeStateChangedHandler;
+			CapturePendingState();
+		}
+
+		private void OnFocus()
+		{
+			if (_listController == null)
+			{
+				return;
+			}
+			
+			Refresh(false);
+		}
+
+		public void CreateGUI()
+		{
+			VisualElement root = rootVisualElement;
+
+			var tree = Resources.Load<VisualTreeAsset>(UxmlName);
+			if (tree == null)
+			{
+				root.Add(new Label($"Failed to load UXML at {UxmlName}"));
+				return;
+			}
+
+			tree.CloneTree(root);
+
+			var styles = Resources.Load<StyleSheet>(USSName);
+			if (styles != null)
+			{
+				root.styleSheets.Add(styles);
+			}
+
+			CacheElements(root);
+			LoadPreferences();
+			BuildControllers();
+			BindToolbar();
+			InitSplitter();
+			Refresh();
+			RestorePendingState();
+		}
+
+		private void CacheElements(VisualElement root)
+		{
+			_splitter = root.Q<TwoPaneSplitView>("splitter");
+			_list = root.Q<ListView>("list");
+			_emptyHint = root.Q<Label>("empty-hint");
+			_footerLabel = root.Q<Label>("footer-label");
+			_noticeLabel = root.Q<Label>("notice-label");
+			_passwordField = root.Q<TextField>("password-field");
+			_showPasswordToggle = root.Q<ToolbarToggle>("tgl-show-password");
+			_systemToggle = root.Q<ToolbarToggle>("tgl-system");
+			_searchField = root.Q<ToolbarSearchField>("search-field");
+			_sourceMenu = root.Q<ToolbarMenu>("source-menu");
+			_extMenu = root.Q<ToolbarMenu>("ext-menu");
+		}
+
+		private void LoadPreferences()
+		{
+			_sourceFilter = EditorPrefs.GetInt(SourceFilterKey, SourceFilterAll);
+			_showSystemKeys = EditorPrefs.GetBool(ShowSystemKey, false);
+			_allExtensions = EditorPrefs.GetBool(AllExtensionsKey, false);
+
+			_extensions.Clear();
+			string raw = EditorPrefs.GetString(ExtensionsKey, DefaultExtensions);
+			string[] parts = raw.Split(',');
+			for (int i = 0; i < parts.Length; i++)
+			{
+				string extension = parts[i].Trim().TrimStart('.');
+				if (!string.IsNullOrEmpty(extension))
+				{
+					_extensions.Add(extension);
+				}
+			}
+		}
+
+		private void BuildControllers()
+		{
+			_listController = new SaveListController(_list, _emptyHint);
+			_detailPanel = new SaveDetailPanel(rootVisualElement);
+
+			_listController.OnSelected = SelectionChangedHandler;
+			_listController.CanChangeSelection = () => _detailPanel.ConfirmDiscardIfDirty();
+			_detailPanel.OnDataChanged += () => Refresh();
+		}
+
+		private void BindToolbar()
+		{
+			rootVisualElement.Q<ToolbarButton>("btn-refresh").clicked += RefreshClickedHandler;
+			rootVisualElement.Q<ToolbarButton>("btn-reveal").clicked += RevealClickedHandler;
+			
+			_passwordField.isPasswordField = !SavePasswordStore.ShowPassword;
+			_passwordField.SetValueWithoutNotify(SavePasswordStore.Password);
+			_passwordField.RegisterValueChangedCallback(PasswordChangedHandler);
+
+			_showPasswordToggle.SetValueWithoutNotify(SavePasswordStore.ShowPassword);
+			_showPasswordToggle.RegisterValueChangedCallback(ShowPasswordChangedHandler);
+
+			_systemToggle.SetValueWithoutNotify(_showSystemKeys);
+			_systemToggle.RegisterValueChangedCallback(SystemToggleChangedHandler);
+
+			_searchField.RegisterValueChangedCallback(SearchChangedHandler);
+
+			RebuildSourceMenu();
+			RebuildExtensionsMenu();
+			ApplySourceFilter();
+		}
+
+		private void RebuildSourceMenu()
+		{
+			_sourceMenu.menu.ClearItems();
+			AddSourceItem("All", SourceFilterAll);
+			AddSourceItem("Files", SourceFilterFile);
+			AddSourceItem("PlayerPrefs", SourceFilterPrefs);
+			_sourceMenu.text = GetSourceLabel(_sourceFilter);
+		}
+
+		private void AddSourceItem(string label, int filter)
+		{
+			_sourceMenu.menu.AppendAction(label,
+				_ => SetSourceFilter(filter),
+				_ => _sourceFilter == filter ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+		}
+
+		private static string GetSourceLabel(int filter)
+		{
+			switch (filter)
+			{
+				case SourceFilterFile:
+					return "Files";
+
+				case SourceFilterPrefs:
+					return "PlayerPrefs";
+
+				default:
+					return "All";
+			}
+		}
+
+		private void SetSourceFilter(int filter)
+		{
+			_sourceFilter = filter;
+			EditorPrefs.SetInt(SourceFilterKey, filter);
+			_sourceMenu.text = GetSourceLabel(filter);
+			ApplySourceFilter();
+			UpdateFooter();
+		}
+
+		private void ApplySourceFilter()
+		{
+			switch (_sourceFilter)
+			{
+				case SourceFilterFile:
+					_listController.SetSourceFilter(SaveSource.File);
+					break;
+
+				case SourceFilterPrefs:
+					_listController.SetSourceFilter(SaveSource.PlayerPrefs);
+					break;
+
+				default:
+					_listController.SetSourceFilter(null);
+					break;
+			}
+		}
+
+		private void RebuildExtensionsMenu()
+		{
+			_extMenu.menu.ClearItems();
+			_extMenu.menu.AppendAction("All Files",
+				_ => SetAllExtensions(!_allExtensions),
+				_ => _allExtensions ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+
+			_extMenu.menu.AppendSeparator();
+
+			for (int i = 0; i < _knownExtensions.Length; i++)
+			{
+				string extension = _knownExtensions[i];
+				_extMenu.menu.AppendAction($".{extension}",
+					_ => ToggleExtension(extension),
+					_ => GetExtensionStatus(extension));
+			}
+
+			_extMenu.text = _allExtensions ? "All Files" : "Types";
+		}
+
+		private DropdownMenuAction.Status GetExtensionStatus(string extension)
+		{
+			if (_allExtensions)
+			{
+				return DropdownMenuAction.Status.Disabled;
+			}
+
+			return _extensions.Contains(extension)
+				? DropdownMenuAction.Status.Checked
+				: DropdownMenuAction.Status.Normal;
+		}
+
+		private void ToggleExtension(string extension)
+		{
+			if (!_extensions.Remove(extension))
+			{
+				_extensions.Add(extension);
+			}
+
+			EditorPrefs.SetString(ExtensionsKey, string.Join(",", _extensions));
+			RebuildExtensionsMenu();
+			Refresh();
+		}
+
+		private void SetAllExtensions(bool value)
+		{
+			_allExtensions = value;
+			EditorPrefs.SetBool(AllExtensionsKey, value);
+			RebuildExtensionsMenu();
+			Refresh();
+		}
+
+		private void InitSplitter()
+		{
+			float saved = EditorPrefs.GetFloat(SplitPxKey, DefaultSplitWidth);
+			_splitter.fixedPaneInitialDimension = Mathf.Max(MinSplitWidth, saved);
+
+			VisualElement listHost = rootVisualElement.Q<VisualElement>("list-host");
+			listHost.RegisterCallback<GeometryChangedEvent>(ListGeometryChangedHandler);
+		}
+
+		private void ListGeometryChangedHandler(GeometryChangedEvent evt)
+		{
+			float width = evt.newRect.width;
+			if (width < MinSplitWidth)
+			{
+				return;
+			}
+
+			EditorPrefs.SetFloat(SplitPxKey, width);
+		}
+
+		private void Refresh(bool showProgress = true)
+		{
+			var result = new SaveScanResult();
+
+			try
+			{
+				if (showProgress)
+				{
+					EditorUtility.DisplayProgressBar(Title, "Scanning saves...", 0.5f);
+				}
+
+				FileSaveScanner.Scan(result, _extensions, _allExtensions);
+				PlayerPrefsScanner.Scan(result, _showSystemKeys);
+			}
+			finally
+			{
+				if (showProgress)
+				{
+					EditorUtility.ClearProgressBar();
+				}
+			}
+
+			// An unsaved buffer must survive a refresh, so the detail pane is only re-bound when it is clean.
+			bool preserveDetail = _detailPanel.IsDirty;
+			SaveRecord previous = _listController.Selected;
+			_listController.SetRecords(result.Records);
+
+			if (previous != null)
+			{
+				bool found = _listController.TrySelect(previous.Source, previous.Key, !preserveDetail);
+				if (!found && !preserveDetail)
+				{
+					_detailPanel.SetRecord(null);
+				}
+			}
+
+			_notice = result.Notices.Count > 0 ? string.Join("  ·  ", result.Notices) : string.Empty;
+			_noticeLabel.text = _notice;
+			_noticeLabel.tooltip = _notice;
+
+			UpdateFooter();
+		}
+
+		private void UpdateFooter()
+		{
+			_footerLabel.text =
+				$"{_listController.VisibleCount} / {_listController.TotalCount} saves  ·  {FileSaveScanner.RootPath}";
+
+			_footerLabel.EnableInClassList("dps-footer-dirty", _detailPanel != null && _detailPanel.IsDirty);
+		}
+
+		private void RestorePendingState()
+		{
+			if (string.IsNullOrEmpty(_pendingKey))
+			{
+				return;
+			}
+
+			var source = (SaveSource)_pendingSource;
+			if (_listController.TrySelect(source, _pendingKey) && _hasPendingBuffer)
+			{
+				_detailPanel.RestoreBuffer(_pendingMode, _pendingBuffer);
+			}
+
+			_pendingKey = null;
+			_pendingBuffer = null;
+			_hasPendingBuffer = false;
+		}
+
+		private void CapturePendingState()
+		{
+			if (_detailPanel?.Record == null)
+			{
+				return;
+			}
+
+			_pendingKey = _detailPanel.Record.Key;
+			_pendingSource = (int)_detailPanel.Record.Source;
+			_pendingMode = _detailPanel.CurrentMode;
+			_pendingBuffer = _detailPanel.CurrentBuffer;
+			_hasPendingBuffer = _detailPanel.IsDirty;
+		}
+
+		private void SelectionChangedHandler(SaveRecord record)
+		{
+			_detailPanel.SetRecord(record);
+			UpdateFooter();
+		}
+
+		private void RefreshClickedHandler()
+		{
+			Refresh();
+		}
+
+		private void RevealClickedHandler()
+		{
+			SaveWriter.Reveal(_listController.Selected);
+		}
+
+		private void PasswordChangedHandler(ChangeEvent<string> evt)
+		{
+			SavePasswordStore.Password = evt.newValue;
+			_detailPanel.SetPassword();
+		}
+
+		private void ShowPasswordChangedHandler(ChangeEvent<bool> evt)
+		{
+			SavePasswordStore.ShowPassword = evt.newValue;
+			_passwordField.isPasswordField = !evt.newValue;
+		}
+
+		private void SystemToggleChangedHandler(ChangeEvent<bool> evt)
+		{
+			_showSystemKeys = evt.newValue;
+			EditorPrefs.SetBool(ShowSystemKey, _showSystemKeys);
+			Refresh();
+		}
+
+		private void SearchChangedHandler(ChangeEvent<string> evt)
+		{
+			_listController.SetSearch(evt.newValue);
+			UpdateFooter();
+		}
+
+		private void PlayModeStateChangedHandler(PlayModeStateChange change)
+		{
+			if (_listController == null)
+			{
+				return;
+			}
+
+			switch (change)
+			{
+				case PlayModeStateChange.EnteredEditMode:
+					Refresh();
+					break;
+
+				case PlayModeStateChange.ExitingEditMode:
+					CapturePendingState();
+					if (_detailPanel.IsDirty)
+					{
+						Debug.Log($"{LogPrefix} Play mode may overwrite the save you are editing.");
+					}
+
+					break;
+			}
+		}
+	}
+}

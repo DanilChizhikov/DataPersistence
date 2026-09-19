@@ -1,0 +1,69 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements"
+         editor-extension-mode="True">
+    <ui:VisualElement name="root" class="dps-root">
+        <uie:Toolbar name="main-toolbar" class="dps-toolbar">
+            <uie:ToolbarButton name="btn-refresh" text="Refresh" class="dps-tb-btn"/>
+            <uie:ToolbarButton name="btn-reveal" text="Reveal" class="dps-tb-btn"
+                               tooltip="Reveal the selected save in the file browser. For PlayerPrefs the location is copied to the clipboard."/>
+            <ui:VisualElement class="dps-tb-spacer"/>
+            <uie:ToolbarMenu name="source-menu" text="Source" class="dps-tb-btn"/>
+            <uie:ToolbarMenu name="ext-menu" text="Types" class="dps-tb-btn"/>
+            <uie:ToolbarToggle name="tgl-system" text="System" class="dps-tb-btn"
+                               tooltip="Show PlayerPrefs keys owned by Unity itself."/>
+            <ui:VisualElement class="dps-tb-flex"/>
+            <ui:Label name="password-label" text="Password" class="dps-password-label"/>
+            <ui:TextField name="password-field" class="dps-password-field"/>
+            <uie:ToolbarToggle name="tgl-show-password" text="Show" class="dps-tb-btn"/>
+            <uie:ToolbarSearchField name="search-field" class="dps-search-field"/>
+        </uie:Toolbar>
+
+        <ui:VisualElement name="content" class="dps-content">
+            <ui:TwoPaneSplitView name="splitter" class="dps-splitter" orientation="Horizontal"
+                                 fixed-pane-index="0"
+                                 fixed-pane-initial-dimension="300">
+                <ui:VisualElement name="list-host" class="dps-list-host">
+                    <ui:ListView name="list" fixed-item-height="22" class="dps-list"/>
+                    <ui:Label name="empty-hint" class="dps-empty-hint" picking-mode="Ignore"
+                              text="No saves found. Press Refresh."/>
+                </ui:VisualElement>
+
+                <ui:VisualElement name="detail-host" class="dps-detail-host">
+                    <ui:VisualElement name="detail-header" class="dps-detail-header">
+                        <ui:Label name="detail-title" class="dps-detail-title"/>
+                        <ui:Label name="detail-meta" class="dps-detail-meta"/>
+                    </ui:VisualElement>
+
+                    <uie:Toolbar name="detail-toolbar" class="dps-detail-toolbar">
+                        <uie:ToolbarToggle name="tgl-mode-raw" text="Raw" class="dps-mode-toggle"
+                                           tooltip="Show exactly what is stored. Saving writes the text verbatim."/>
+                        <uie:ToolbarToggle name="tgl-mode-value" text="Value" class="dps-mode-toggle"
+                                           tooltip="Show the payload inside the envelope, decrypted when possible."/>
+                        <ui:VisualElement class="dps-tb-spacer"/>
+                        <uie:ToolbarToggle name="tgl-encrypt" text="Encrypt" class="dps-tb-btn"
+                                           tooltip="Encrypt the payload when saving in Value mode."/>
+                        <uie:ToolbarButton name="btn-copy" text="Copy" class="dps-tb-btn"/>
+                        <ui:VisualElement class="dps-tb-flex"/>
+                        <uie:ToolbarButton name="btn-revert" text="Revert" class="dps-tb-btn"/>
+                        <uie:ToolbarButton name="btn-save" text="Save" class="dps-tb-btn dps-primary"/>
+                        <uie:ToolbarButton name="btn-delete" text="Delete" class="dps-tb-btn dps-danger"/>
+                    </uie:Toolbar>
+
+                    <ui:Label name="warning-label" class="dps-warning"/>
+
+                    <ui:VisualElement name="editor-host" class="dps-editor-host">
+                        <ui:TextField name="editor-field" multiline="true" class="dps-editor-field"/>
+                    </ui:VisualElement>
+
+                    <ui:Label name="detail-empty" class="dps-detail-empty"
+                              text="Select a save to view it."/>
+                </ui:VisualElement>
+            </ui:TwoPaneSplitView>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="footer" class="dps-footer">
+            <ui:Label name="footer-label" class="dps-footer-label"/>
+            <ui:VisualElement class="dps-tb-flex"/>
+            <ui:Label name="notice-label" class="dps-notice-label"/>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

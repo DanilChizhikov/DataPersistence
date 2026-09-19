@@ -1,0 +1,251 @@
+.dps-root {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.dps-toolbar {
+    flex-shrink: 0;
+}
+
+.dps-tb-btn {
+    -unity-text-align: middle-center;
+}
+
+.dps-tb-spacer {
+    width: 8px;
+}
+
+.dps-tb-flex {
+    flex-grow: 1;
+}
+
+.dps-password-label {
+    -unity-text-align: middle-left;
+    margin-left: 4px;
+    margin-right: 2px;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.dps-password-field {
+    width: 150px;
+}
+
+.dps-search-field {
+    width: 200px;
+}
+
+.dps-content {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+.dps-splitter {
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.dps-list-host {
+    flex-grow: 1;
+    min-height: 0;
+    min-width: 0;
+}
+
+.dps-list {
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.dps-empty-hint {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 12px;
+    -unity-text-align: upper-center;
+    white-space: normal;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.dps-row {
+    flex-direction: row;
+    align-items: center;
+    flex-grow: 1;
+    height: 22px;
+}
+
+.dps-row-stripe {
+    width: 3px;
+    height: 16px;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.dps-row-source {
+    width: 34px;
+    flex-shrink: 0;
+    font-size: 9px;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.dps-row-key {
+    flex-grow: 1;
+    flex-shrink: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dps-row-badge {
+    width: 30px;
+    flex-shrink: 0;
+    font-size: 9px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    color: rgb(230, 180, 80);
+}
+
+.dps-row-time {
+    width: 104px;
+    flex-shrink: 0;
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.dps-row-size {
+    width: 58px;
+    flex-shrink: 0;
+    font-size: 10px;
+    -unity-text-align: middle-right;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.dps-row-system {
+    opacity: 0.5;
+}
+
+.dps-detail-host {
+    flex-grow: 1;
+    min-height: 0;
+    min-width: 0;
+    flex-direction: column;
+}
+
+.dps-detail-header {
+    flex-shrink: 0;
+    padding-left: 6px;
+    padding-right: 6px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(0, 0, 0, 0.35);
+}
+
+.dps-detail-title {
+    -unity-font-style: bold;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dps-detail-meta {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.45);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.dps-detail-toolbar {
+    flex-shrink: 0;
+}
+
+.dps-mode-toggle {
+    min-width: 48px;
+    -unity-text-align: middle-center;
+}
+
+.dps-mode-selected {
+    background-color: rgba(255, 255, 255, 0.10);
+    -unity-font-style: bold;
+}
+
+.dps-primary {
+    -unity-font-style: bold;
+}
+
+.dps-danger {
+    color: rgb(220, 110, 110);
+}
+
+.dps-warning {
+    flex-shrink: 0;
+    white-space: normal;
+    padding-left: 6px;
+    padding-right: 6px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    font-size: 11px;
+    color: rgb(230, 180, 80);
+    background-color: rgba(230, 180, 80, 0.08);
+}
+
+.dps-editor-host {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+.dps-editor-field {
+    flex-grow: 1;
+    -unity-font-style: normal;
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.dps-editor-field .unity-base-text-field__input {
+    flex-grow: 1;
+    min-height: 0;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.dps-editor-field > .unity-text-element {
+    -unity-font-definition: resource("Fonts/RobotoMono-Regular");
+}
+
+.dps-detail-empty {
+    flex-grow: 1;
+    -unity-text-align: middle-center;
+    color: rgba(255, 255, 255, 0.5);
+}
+
+.dps-footer {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    height: 22px;
+    padding-left: 6px;
+    padding-right: 6px;
+    border-top-width: 1px;
+    border-top-color: rgba(0, 0, 0, 0.35);
+}
+
+.dps-footer-label {
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.dps-footer-dirty {
+    color: rgb(230, 180, 80);
+}
+
+.dps-notice-label {
+    font-size: 11px;
+    color: rgb(230, 180, 80);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    max-width: 50%;
+}

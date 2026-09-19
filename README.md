@@ -18,6 +18,7 @@ DataPersistence is a robust and flexible data saving and loading system for Unit
   - [Custom Storage Providers](#custom-storage-providers)
   - [Custom Cryptography](#custom-cryptography)
   - [Custom Serializers](#custom-serializers)
+- [Editor Tools](#editor-tools)
 - [API Reference](#api-reference)
   - [ISaveService](#isaveservice)
 - [Testing](#testing)
@@ -137,6 +138,27 @@ public class CustomSerializer : ISerializer
     public T Deserialize<T>(string data) { /* ... */ }
 }
 ```
+
+## Editor Tools
+
+### Save Explorer
+Open it from `Window > DTech > Data Persistence > Saves`.
+
+The window lists every save it can find and lets you inspect and edit it:
+
+- **File saves** are discovered by scanning `Application.persistentDataPath`. The key is the file name without its extension. Which extensions are scanned is configurable through the `Types` menu, and `All Files` lifts the filter entirely.
+- **PlayerPrefs** are enumerated on macOS and Windows editors. Linux editors are not supported — file saves are still listed, and the window says so in its footer.
+
+Each save can be edited in one of two modes:
+
+- **Raw** shows exactly what is stored, envelope and all. Saving writes the text back verbatim, so this mode always works — even for a corrupted save, an unknown password, or a file that was never written by this package.
+- **Value** shows the payload inside the envelope, decrypted when the password is known. Saving rebuilds the envelope and refreshes its timestamp, optionally re-encrypting.
+
+The `Password` field in the toolbar supplies the AES password used by `Value` mode.
+
+> ⚠️ The password is cached in `EditorPrefs` **in plain text**. This is a convenience for development machines, not a secure store.
+
+> ⚠️ Edits are written straight to disk or to PlayerPrefs, with no backup and no undo. Re-encrypting with a password that differs from the game's will make a save unreadable.
 
 ## API Reference
 
