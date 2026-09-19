@@ -22,7 +22,7 @@ namespace DataPersistence.Tests
 		public void Setup()
 		{
 			var serialized = new UnityJsonSerializer();
-			var storageProvider = new BinaryStorageProvider(new BinaryProviderOptions(".bin"));
+			var storageProvider = new FileStorageProvider(new FileProviderOptions(".bin"));
 			var cryptographer = new AesCryptographer(new AesConfig("1234567890123456"));
 			_saveService = new SaveService(serialized, cryptographer, storageProvider);
 		}

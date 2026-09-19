@@ -5,11 +5,11 @@ using UnityEngine;
 
 namespace DTech.DataPersistence.StorageProviders.Binary
 {
-	public sealed class BinaryStorageProvider : IStorageProvider
+	public sealed class FileStorageProvider : IStorageProvider
 	{
-		private readonly BinaryProviderOptions _options;
+		private readonly FileProviderOptions _options;
 
-		public BinaryStorageProvider(BinaryProviderOptions options)
+		public FileStorageProvider(FileProviderOptions options)
 		{
 			_options = options;
 		}
@@ -27,13 +27,12 @@ namespace DTech.DataPersistence.StorageProviders.Binary
 			
 			try
 			{
-				await using var writer = new StreamWriter(filePath);
-				await writer.WriteAsync(value);
+				await File.WriteAllTextAsync(filePath, value);
 				result = true;
 			}
 			catch (Exception exception)
 			{
-				Debug.LogError($"[{nameof(BinaryStorageProvider)}] Failed to write to file: {filePath} with exception: {exception}");
+				Debug.LogError($"[{nameof(FileStorageProvider)}] Failed to write to file: {filePath} with exception: {exception}");
 			}
 
 			return result;
@@ -50,13 +49,12 @@ namespace DTech.DataPersistence.StorageProviders.Binary
 			
 			try
 			{
-				using var reader = new StreamReader(filePath);
-				string result = await reader.ReadToEndAsync();
+				string result = await File.ReadAllTextAsync(filePath);
 				return new StorageReadResponse(true, result);
 			}
 			catch (Exception exception)
 			{
-				Debug.LogError($"[{nameof(BinaryStorageProvider)}] Failed to read from file: {filePath} with exception: {exception}");
+				Debug.LogError($"[{nameof(FileStorageProvider)}] Failed to read from file: {filePath} with exception: {exception}");
 				return new StorageReadResponse(false, defaultValue, $"Failed to read from file: {filePath} with exception: {exception}");
 			}
 		}
