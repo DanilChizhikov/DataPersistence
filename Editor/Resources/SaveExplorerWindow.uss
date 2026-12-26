@@ -177,3 +177,13 @@
 .dps-dark .dps-footer-dirty, .dps-dark .dps-notice-label { color: #e8bc6d; }
 .dps-light .dps-footer-dirty, .dps-light .dps-notice-label { color: #805600; }
 .dps-notice-label { max-width: 50%; }
+
+.dps-recovery-menu {
+    flex-shrink: 0;
+    display: none;
+    -unity-font-style: bold;
+    margin-left: 6px;
+    min-height: 23px;
+}
+.dps-dark .dps-recovery-menu { color: #e8bc6d; }
+.dps-light .dps-recovery-menu { color: #805600; }

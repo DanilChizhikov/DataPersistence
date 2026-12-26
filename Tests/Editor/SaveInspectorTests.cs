@@ -159,7 +159,7 @@ namespace DTech.DataPersistence.Editor.Tests
 				File.Delete(path);
 				if (quarantine != null)
 				{
-					File.Delete(quarantine);
+					DeleteRecoveryFixture(quarantine);
 				}
 			}
 		}
@@ -205,7 +205,7 @@ namespace DTech.DataPersistence.Editor.Tests
 				File.Delete(path);
 				if (quarantine != null)
 				{
-					File.Delete(quarantine);
+					DeleteRecoveryFixture(quarantine);
 				}
 			}
 		}
@@ -342,7 +342,7 @@ namespace DTech.DataPersistence.Editor.Tests
 				File.Delete(path);
 				if (recovery != null)
 				{
-					File.Delete(recovery);
+					DeleteRecoveryFixture(recovery);
 				}
 			}
 		}
@@ -384,7 +384,273 @@ namespace DTech.DataPersistence.Editor.Tests
 			{
 				File.Delete(path);
 				if (staged != null) File.Delete(staged);
-				if (recovery != null) File.Delete(recovery);
+				if (recovery != null) DeleteRecoveryFixture(recovery);
+			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void RecoveryScan_FindsInterruptedWriteAndRestoresOnlyMissingOriginal(bool conflict)
+		{
+			string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+			string nested = Path.Combine(root, "nested");
+			string original = Path.Combine(nested, "slot.custom");
+			const string preserved = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			try
+			{
+				Directory.CreateDirectory(nested);
+				File.WriteAllText(original, preserved);
+
+				// Simulate interruption immediately after moving the old file.
+				SaveRecovery recovery = SaveRecovery.Create(root, original);
+				SaveFileSafety.MoveWithoutOverwrite(original, recovery.RecoveryPath);
+				if (conflict)
+				{
+					File.WriteAllText(original, newer);
+				}
+
+				// A newly opened inspector must locate the file even when its original extension is filtered out.
+				var result = new SaveScanResult();
+				FileSaveScanner.ScanRoot(root, result, new[] { "json" }, false);
+				Assert.That(result.Records, Is.Empty);
+				Assert.That(result.Recoveries.Count, Is.EqualTo(1));
+				SaveRecovery discovered = result.Recoveries[0];
+				Assert.That(discovered.OriginalPath, Is.EqualTo(original));
+				Assert.That(discovered.RecoveryPath, Is.EqualTo(recovery.RecoveryPath));
+				Assert.That(discovered.OriginalExists, Is.EqualTo(conflict));
+				Assert.That(File.ReadAllText(discovered.RecoveryPath), Is.EqualTo(preserved));
+				Assert.That(discovered.TryRestore(out string error), Is.EqualTo(!conflict), error);
+				Assert.That(File.ReadAllText(original), Is.EqualTo(conflict ? newer : preserved));
+				Assert.That(File.Exists(discovered.RecoveryPath), Is.EqualTo(conflict));
+
+				var after = new SaveScanResult();
+				FileSaveScanner.ScanRoot(root, after, new[] { "json" }, false);
+				Assert.That(after.Recoveries.Count, Is.EqualTo(conflict ? 1 : 0));
+				if (!conflict)
+				{
+					Assert.That(Directory.Exists(Path.GetDirectoryName(discovered.RecoveryPath)), Is.False);
+				}
+			}
+			finally
+			{
+				Directory.Delete(root, true);
+			}
+		}
+
+		[Test]
+		public void RecoveryRestore_RefusesFileRecreatedSinceScan()
+		{
+			string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+			string original = Path.Combine(root, "slot.save");
+			Directory.CreateDirectory(root);
+			try
+			{
+				File.WriteAllText(original, "preserved bytes");
+				SaveRecovery recovery = SaveRecovery.Create(root, original);
+				SaveFileSafety.MoveWithoutOverwrite(original, recovery.RecoveryPath);
+				var result = new SaveScanResult();
+				FileSaveScanner.ScanRoot(root, result, new[] { "save" }, false);
+				Assert.That(result.Recoveries[0].OriginalExists, Is.False);
+				File.WriteAllText(original, "new live bytes");
+				Assert.That(result.Recoveries[0].TryRestore(out _), Is.False);
+				Assert.That(File.ReadAllText(original), Is.EqualTo("new live bytes"));
+				Assert.That(File.ReadAllText(recovery.RecoveryPath), Is.EqualTo("preserved bytes"));
+			}
+			finally
+			{
+				Directory.Delete(root, true);
+			}
+		}
+
+		[Test]
+		public void Writer_RejectsReadOnlyFileEvenWhenDirectoryAllowsRename()
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = Path.GetTempFileName();
+			try
+			{
+				File.WriteAllText(path, original);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+				Assert.That(SaveWriter.TryWrite(record, edited, out _), Is.False);
+				Assert.That(SaveWriter.TryDelete(record, out _), Is.False);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(original));
+				var result = new SaveScanResult();
+				// Scan a dedicated folder instead of all temporary files.
+				string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+				Directory.CreateDirectory(directory);
+				string copy = Path.Combine(directory, "slot.save");
+				try
+				{
+					File.Copy(path, copy);
+					File.SetAttributes(copy, File.GetAttributes(copy) | FileAttributes.ReadOnly);
+					FileSaveScanner.ScanRoot(directory, result, new[] { "save" }, false);
+					Assert.That(result.Records[0].CanEdit, Is.False);
+					Assert.That(result.Records[0].MutationError, Does.Contain("read-only"));
+				}
+				finally
+				{
+					if (File.Exists(copy)) File.SetAttributes(copy, FileAttributes.Normal);
+					Directory.Delete(directory, true);
+				}
+			}
+			finally
+			{
+				File.SetAttributes(path, FileAttributes.Normal);
+				File.Delete(path);
+			}
+		}
+
+		[Test]
+		public void Writer_RejectsFileAndDirectorySymlinks()
+		{
+			if (Application.platform == RuntimePlatform.WindowsEditor)
+			{
+				Assert.Ignore("The POSIX symlink fixture does not require Windows administrator privileges.");
+			}
+
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			string fixture = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+			string root = Path.Combine(fixture, "saves");
+			string external = Path.Combine(fixture, "external");
+			Directory.CreateDirectory(root);
+			Directory.CreateDirectory(external);
+			string target = Path.Combine(external, "slot.save");
+			string fileLink = Path.Combine(root, "link.save");
+			string directoryLink = Path.Combine(root, "linked");
+			try
+			{
+				File.WriteAllText(target, original);
+				Assert.That(ProcessRunner.TryRun("/bin/ln", $"-s {ProcessRunner.Quote(target)} {ProcessRunner.Quote(fileLink)}",
+					out _, out string error), Is.True, error);
+				Assert.That(ProcessRunner.TryRun("/bin/ln", $"-s {ProcessRunner.Quote(external)} {ProcessRunner.Quote(directoryLink)}",
+					out _, out error), Is.True, error);
+
+				var scan = new SaveScanResult();
+				FileSaveScanner.ScanRoot(root, scan, new[] { "save" }, false);
+				Assert.That(scan.Records.Count, Is.EqualTo(1));
+				Assert.That(scan.Records[0].CanEdit, Is.False);
+				Assert.That(scan.Records[0].MutationError, Does.Contain("Symbolic"));
+				Assert.That(scan.Notices.Count, Is.EqualTo(1));
+
+				foreach (string path in new[] { fileLink, Path.Combine(directoryLink, "slot.save") })
+				{
+					SaveRecord stale = Record(original, path);
+					stale.ScanRoot = root;
+					SaveEnvelopeParser.Apply(stale);
+					Assert.That(SaveWriter.TryWrite(stale, original, out _), Is.False);
+					Assert.That(SaveWriter.TryDelete(stale, out _), Is.False);
+				}
+
+				Assert.That(File.ReadAllText(target), Is.EqualTo(original));
+				Assert.That((File.GetAttributes(fileLink) & FileAttributes.ReparsePoint) != 0, Is.True);
+			}
+			finally
+			{
+				// Remove the links themselves before removing the test directories.
+				if (File.Exists(fileLink)) File.Delete(fileLink);
+				if (Directory.Exists(directoryLink)) Directory.Delete(directoryLink);
+				Directory.Delete(fixture, true);
+			}
+		}
+
+		[TestCase("600")]
+		[TestCase("640")]
+		[TestCase("660")]
+		public void Writer_PreservesUnixPermissions(string permissions)
+		{
+			if (Application.platform == RuntimePlatform.WindowsEditor)
+			{
+				Assert.Ignore("Unix mode bits are not applicable on Windows.");
+			}
+
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = Path.GetTempFileName();
+			try
+			{
+				File.WriteAllText(path, original);
+				Assert.That(ProcessRunner.TryRun("/bin/chmod", $"{permissions} {ProcessRunner.Quote(path)}", out _, out string error),
+					Is.True, error);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				Assert.That(SaveWriter.TryWrite(record, edited, out error), Is.True, error);
+				string mode = Application.platform == RuntimePlatform.OSXEditor ? "-f %Lp" : "-c %a";
+				Assert.That(ProcessRunner.TryRun("/usr/bin/stat", $"{mode} {ProcessRunner.Quote(path)}",
+					out string output, out error), Is.True, error);
+				Assert.That(output.Trim(), Is.EqualTo(permissions));
+				Assert.That(File.ReadAllText(path), Is.EqualTo(edited));
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		[Test]
+		public void Writer_PreservesMacExtendedAttributes()
+		{
+			if (Application.platform != RuntimePlatform.OSXEditor)
+			{
+				Assert.Ignore("The xattr fixture uses the macOS system utility.");
+			}
+
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = Path.GetTempFileName();
+			try
+			{
+				File.WriteAllText(path, original);
+				Assert.That(ProcessRunner.TryRun("/usr/bin/xattr", $"-w com.dtech.test metadata {ProcessRunner.Quote(path)}",
+					out _, out string error), Is.True, error);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				Assert.That(SaveWriter.TryWrite(record, edited, out error), Is.True, error);
+				Assert.That(ProcessRunner.TryRun("/usr/bin/xattr", $"-p com.dtech.test {ProcessRunner.Quote(path)}",
+					out string output, out error), Is.True, error);
+				Assert.That(output.Trim(), Is.EqualTo("metadata"));
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		[Test]
+		public void Writer_PreservesMacAclAndPrivateRecoveryDirectory()
+		{
+			if (Application.platform != RuntimePlatform.OSXEditor)
+			{
+				Assert.Ignore("The ACL fixture uses the macOS system utilities.");
+			}
+
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = Path.GetTempFileName();
+			try
+			{
+				File.WriteAllText(path, original);
+				Assert.That(ProcessRunner.TryRun("/bin/chmod", $"+a \"everyone deny execute\" {ProcessRunner.Quote(path)}",
+					out _, out string error), Is.True, error);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				Assert.That(SaveWriter.TryWriteFile(record, edited, false, original, out error, onQuarantined: moved =>
+				{
+					Assert.That(ProcessRunner.TryRun("/usr/bin/stat", $"-f %Lp {ProcessRunner.Quote(Path.GetDirectoryName(moved))}",
+						out string mode, out string statError), Is.True, statError);
+					Assert.That(mode.Trim(), Is.EqualTo("700"));
+				}), Is.True, error);
+				Assert.That(ProcessRunner.TryRun("/bin/ls", $"-le {ProcessRunner.Quote(path)}",
+					out string output, out error), Is.True, error);
+				Assert.That(output, Does.Contain("everyone deny execute"));
+			}
+			finally
+			{
+				ProcessRunner.TryRun("/bin/chmod", $"-N {ProcessRunner.Quote(path)}", out _, out _);
+				File.Delete(path);
 			}
 		}
 
@@ -577,6 +843,7 @@ namespace DTech.DataPersistence.Editor.Tests
 			Assert.That(layout.Q("splitter").style.flexGrow.value, Is.EqualTo(1f));
 			Assert.That(layout.Q("password-field").style.minWidth.value.value, Is.GreaterThanOrEqualTo(130f));
 			Assert.That(layout.Q("detail-actions"), Is.Not.Null);
+			Assert.That(layout.Q<ToolbarMenu>("recovery-menu"), Is.Not.Null);
 			Assert.That(layout.Q("list-count"), Is.Not.Null);
 			Assert.That(SaveExplorerWindow.BuildLayout(root), Is.True);
 			Assert.That(root.childCount, Is.EqualTo(1));
@@ -609,6 +876,16 @@ namespace DTech.DataPersistence.Editor.Tests
 			Assert.That(panel.CurrentBuffer, Is.EqualTo("{\"Number\":3}"));
 			Assert.That(panel.IsDirty, Is.True);
 			Assert.That(root.Q<ToolbarButton>("btn-save").enabledSelf, Is.True);
+		}
+
+		private static void DeleteRecoveryFixture(string path)
+		{
+			File.Delete(path);
+			string directory = Path.GetDirectoryName(path);
+			if (SaveRecovery.IsRecoveryDirectory(directory) && Directory.Exists(directory))
+			{
+				Directory.Delete(directory);
+			}
 		}
 
 		private static VisualElement CreateRoot()

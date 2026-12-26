@@ -27,49 +27,87 @@ namespace DTech.DataPersistence.Editor
 
 		public static void Scan(SaveScanResult result, IReadOnlyList<string> extensions, bool allExtensions)
 		{
-			string root = RootPath;
+			ScanRoot(RootPath, result, extensions, allExtensions);
+		}
+
+		internal static void ScanRoot(string root, SaveScanResult result, IReadOnlyList<string> extensions, bool allExtensions)
+		{
 			if (!Directory.Exists(root))
 			{
 				result.AddNotice($"persistentDataPath does not exist yet: {root}");
 				return;
 			}
 
-			List<string> files = EnumerateFiles(root, result);
-			for (int i = 0; i < files.Count; i++)
+			var pending = new Stack<string>();
+			pending.Push(root);
+			while (pending.Count > 0)
 			{
-				string path = files[i];
-				if (IsRecoveryArtifact(path) || IsInNoiseDirectory(root, path))
+				string directory = pending.Pop();
+				try
 				{
-					continue;
-				}
+					// Do not enumerate directory links, including links back into already scanned paths.
+					if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+					{
+						result.AddNotice($"Skipped symbolic link or junction: {directory}");
+						continue;
+					}
 
-				if (!allExtensions && !MatchesExtension(path, extensions))
-				{
-					continue;
-				}
+					if (directory != root && SaveRecovery.IsRecoveryDirectory(directory))
+					{
+						ScanRecoveryDirectory(root, directory, result);
+						continue;
+					}
 
-				SaveRecord record = BuildRecord(root, path);
-				if (record != null)
+					foreach (string path in Directory.EnumerateFiles(directory))
+					{
+						if (IsRecoveryArtifact(path))
+						{
+							if (!path.EndsWith(".dps-write", StringComparison.Ordinal))
+							{
+								result.AddNotice($"Unassociated legacy recovery file (manual inspection required): {path}");
+							}
+							continue;
+						}
+
+						if (IsInNoiseDirectory(root, path) ||
+							(!allExtensions && !MatchesExtension(path, extensions)))
+						{
+							continue;
+						}
+
+						SaveRecord record = BuildRecord(root, path);
+						if (record != null)
+						{
+							result.Records.Add(record);
+						}
+					}
+
+					foreach (string child in Directory.EnumerateDirectories(directory))
+					{
+						pending.Push(child);
+					}
+				}
+				catch (Exception exception)
 				{
-					result.Records.Add(record);
+					result.AddNotice($"Failed to enumerate {directory}: {exception.Message}");
 				}
 			}
 		}
 
-		private static List<string> EnumerateFiles(string root, SaveScanResult result)
+		private static void ScanRecoveryDirectory(string root, string directory, SaveScanResult result)
 		{
-			var files = new List<string>();
-
-			try
+			// The recovery directory's parent and each original filename together identify
+			// the exact destination, even when neither the editor nor the game was shut down cleanly.
+			foreach (string path in Directory.EnumerateFiles(directory))
 			{
-				files.AddRange(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories));
-			}
-			catch (Exception exception)
-			{
-				result.AddNotice($"Failed to enumerate {root}: {exception.Message}");
-			}
+				if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+				{
+					result.AddNotice($"Recovery contains an unsafe symbolic link: {path}");
+					continue;
+				}
 
-			return files;
+				result.Recoveries.Add(SaveRecovery.FromPath(root, path));
+			}
 		}
 
 		private static bool IsRecoveryArtifact(string path)
@@ -133,11 +171,13 @@ namespace DTech.DataPersistence.Editor
 		private static SaveRecord BuildRecord(string root, string path)
 		{
 			FileInfo info;
+			FileAttributes attributes;
 
 			try
 			{
+				attributes = File.GetAttributes(path);
 				info = new FileInfo(path);
-				if (!info.Exists)
+				if ((attributes & FileAttributes.ReparsePoint) == 0 && !info.Exists)
 				{
 					return null;
 				}
@@ -153,12 +193,25 @@ namespace DTech.DataPersistence.Editor
 				Key = BuildKey(root, path),
 				Location = path,
 				WritePath = path,
-				SizeBytes = info.Length,
-				DiskTimestamp = info.LastWriteTime,
-				DiskTicksUtcSnapshot = info.LastWriteTimeUtc.Ticks,
+				ScanRoot = root,
 				RawContent = string.Empty,
 				ContentLoaded = false,
 			};
+
+			if ((attributes & FileAttributes.ReparsePoint) != 0)
+			{
+				record.MutationError = "Symbolic links and junctions cannot be inspected or edited.";
+				record.ParseError = record.MutationError;
+				return record;
+			}
+
+			record.SizeBytes = info.Length;
+			record.DiskTimestamp = info.LastWriteTime;
+			record.DiskTicksUtcSnapshot = info.LastWriteTimeUtc.Ticks;
+			if ((attributes & FileAttributes.ReadOnly) != 0)
+			{
+				record.MutationError = "This save file is read-only.";
+			}
 
 			if (info.Length > MaxContentBytes)
 			{

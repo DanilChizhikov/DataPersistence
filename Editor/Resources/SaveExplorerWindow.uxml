@@ -85,6 +85,7 @@
             <ui:Label name="footer-label" class="dps-footer-label"/>
             <ui:VisualElement class="dps-tb-flex"/>
             <ui:Label name="notice-label" class="dps-notice-label"/>
+            <uie:ToolbarMenu name="recovery-menu" text="Recovery" class="dps-recovery-menu"/>
         </ui:VisualElement>
     </ui:VisualElement>
 </ui:UXML>

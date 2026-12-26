@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
@@ -55,6 +57,7 @@ namespace DTech.DataPersistence.Editor
 		private ToolbarSearchField _searchField;
 		private ToolbarMenu _sourceMenu;
 		private ToolbarMenu _extMenu;
+		private ToolbarMenu _recoveryMenu;
 		private SaveListController _listController;
 		private SaveDetailPanel _detailPanel;
 		private int _sourceFilter = SourceFilterAll;
@@ -171,6 +174,7 @@ namespace DTech.DataPersistence.Editor
 			_searchField = root.Q<ToolbarSearchField>("search-field");
 			_sourceMenu = root.Q<ToolbarMenu>("source-menu");
 			_extMenu = root.Q<ToolbarMenu>("ext-menu");
+			_recoveryMenu = root.Q<ToolbarMenu>("recovery-menu");
 		}
 
 		private void LoadPreferences()
@@ -390,11 +394,70 @@ namespace DTech.DataPersistence.Editor
 				}
 			}
 
+			RebuildRecoveryMenu(result.Recoveries);
+
 			_notice = result.Notices.Count > 0 ? string.Join("  ·  ", result.Notices) : string.Empty;
 			_noticeLabel.text = _notice;
 			_noticeLabel.tooltip = _notice;
 
 			UpdateFooter();
+		}
+
+		private void RebuildRecoveryMenu(List<SaveRecovery> recoveries)
+		{
+			_recoveryMenu.menu.ClearItems();
+			_recoveryMenu.style.display = recoveries.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+			_recoveryMenu.text = $"Recovery ({recoveries.Count})";
+			recoveries.Sort((first, second) => string.CompareOrdinal(first.OriginalPath, second.OriginalPath));
+
+			var tooltip = new StringBuilder("Interrupted or conflicting save operations. No files are restored automatically.");
+			for (int i = 0; i < recoveries.Count; i++)
+			{
+				SaveRecovery recovery = recoveries[i];
+				string state = recovery.OriginalExists ? "conflict" : "original missing";
+				string section = $"{i + 1}. {Path.GetFileName(recovery.OriginalPath)} ({state})";
+				tooltip.Append("\n\n").Append(DescribeRecovery(recovery));
+				_recoveryMenu.menu.AppendAction(section + "/Show paths", _ =>
+					EditorUtility.DisplayDialog("Save Recovery", DescribeRecovery(recovery), "OK"));
+				_recoveryMenu.menu.AppendAction(section + "/Restore original", _ => RestoreRecovery(recovery),
+					_ => recovery.OriginalExists ? DropdownMenuAction.Status.Disabled : DropdownMenuAction.Status.Normal);
+				_recoveryMenu.menu.AppendAction(section + "/Reveal recovery file", _ =>
+					EditorUtility.RevealInFinder(recovery.RecoveryPath));
+				_recoveryMenu.menu.AppendAction(section + "/Reveal original location", _ =>
+					EditorUtility.RevealInFinder(recovery.OriginalExists ? recovery.OriginalPath : Path.GetDirectoryName(recovery.OriginalPath)));
+			}
+
+			_recoveryMenu.tooltip = tooltip.ToString();
+		}
+
+		private static string DescribeRecovery(SaveRecovery recovery)
+		{
+			string state = recovery.OriginalExists
+				? "The original path is occupied. Both files are preserved; compare them manually."
+				: "The original is missing. Restore the preserved file only after stopping live writers.";
+			return $"{state}\n\nOriginal: {recovery.OriginalPath}\n\nPreserved: {recovery.RecoveryPath}";
+		}
+
+		private void RestoreRecovery(SaveRecovery recovery)
+		{
+			if (recovery.OriginalExists)
+			{
+				EditorUtility.DisplayDialog("Save Recovery", DescribeRecovery(recovery), "OK");
+				Refresh();
+				return;
+			}
+
+			if (!EditorUtility.DisplayDialog("Save Recovery", DescribeRecovery(recovery), "Restore", "Cancel"))
+			{
+				return;
+			}
+
+			if (!recovery.TryRestore(out string error))
+			{
+				EditorUtility.DisplayDialog("Save Recovery", $"{error}\n\n{DescribeRecovery(recovery)}", "OK");
+			}
+
+			Refresh();
 		}
 
 		private void UpdateFooter()

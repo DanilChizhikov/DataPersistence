@@ -287,7 +287,7 @@ namespace DTech.DataPersistence.Editor
 			_deleteButton.SetEnabled(canEdit);
 			_saveButton.SetEnabled(canEdit && IsDirty);
 			_saveButton.tooltip = canEdit ? string.Empty :
-				"Read-only: this save requires a matching editable provider and a verified key.";
+				_record?.MutationError ?? "Read-only: this save requires a matching editable provider and a verified key.";
 			_deleteButton.tooltip = _saveButton.tooltip;
 		}
 
@@ -302,6 +302,12 @@ namespace DTech.DataPersistence.Editor
 			if (!string.IsNullOrEmpty(_displayError))
 			{
 				SetWarning(_displayError);
+				return;
+			}
+
+			if (!string.IsNullOrEmpty(_record.MutationError))
+			{
+				SetWarning(_record.MutationError);
 				return;
 			}
 

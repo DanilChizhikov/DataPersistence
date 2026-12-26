@@ -1,7 +1,5 @@
 using System;
 using System.IO;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -22,6 +20,7 @@ namespace DTech.DataPersistence.Editor
 			{
 				if (record.Source == SaveSource.File)
 				{
+					SaveFileSafety.EnsurePath(GetRoot(record), record.WritePath, true, false);
 					using var stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.Read, FileShare.Read);
 					raw = ReadFile(stream);
 				}
@@ -187,22 +186,42 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			string source = Path.GetFullPath(record.WritePath);
-			string quarantine = Path.Combine(Path.GetDirectoryName(source), $".{Guid.NewGuid():N}.dps-delete");
-
+			string root = GetRoot(record);
+			SaveRecovery recovery = null;
+			bool moved = false;
+			bool deleted = false;
+			error = null;
 			try
 			{
-				// Move first, then verify the actual object being deleted rather than a path
-				// that the running game could have replaced in the meantime.
-				MoveWithoutOverwrite(source, quarantine);
-			}
-			catch (FileNotFoundException)
-			{
-				error = null;
+				SaveFileSafety.EnsurePath(root, source, true, true);
+				if (!Directory.Exists(Path.GetDirectoryName(source)))
+				{
+					return true;
+				}
+
+				// The durable recovery path identifies the original even if the process stops here.
+				recovery = SaveRecovery.Create(root, source);
+				SaveFileSafety.MoveWithoutOverwrite(source, recovery.RecoveryPath);
+				moved = true;
+				onQuarantined?.Invoke(recovery.RecoveryPath);
+				SaveFileSafety.EnsurePath(root, recovery.RecoveryPath, false, true);
+				using var stream = new FileStream(recovery.RecoveryPath, FileMode.Open, FileAccess.Read,
+					FileShare.Read | FileShare.Delete);
+				if (!ValidateCurrent(record, ReadFile(stream), record.RawContent, out error))
+				{
+					return false;
+				}
+
+				File.Delete(recovery.RecoveryPath);
+				deleted = true;
 				return true;
 			}
-			catch (DirectoryNotFoundException)
+			catch (FileNotFoundException) when (!moved)
 			{
-				error = null;
+				return true;
+			}
+			catch (DirectoryNotFoundException) when (!moved)
+			{
 				return true;
 			}
 			catch (Exception exception)
@@ -210,35 +229,25 @@ namespace DTech.DataPersistence.Editor
 				error = exception.Message;
 				return false;
 			}
-
-			try
+			finally
 			{
-				onQuarantined?.Invoke(quarantine);
-				using var stream = new FileStream(quarantine, FileMode.Open, FileAccess.Read,
-					FileShare.Read | FileShare.Delete);
-				if (ValidateCurrent(record, ReadFile(stream), record.RawContent, out error))
+				if (moved && !deleted)
 				{
-					File.Delete(quarantine);
-					error = null;
-					return true;
+					RestoreWithoutOverwrite(recovery, ref error);
 				}
-			}
-			catch (Exception exception)
-			{
-				error = exception.Message;
-			}
 
-			RestoreWithoutOverwrite(quarantine, source, ref error);
-			return false;
+				recovery?.CleanEmptyDirectory();
+			}
 		}
 
 		internal static bool TryWriteFile(SaveRecord record, string content, bool allowRecreate, string expectedCurrent,
 			out string error, Action<string> onStaged = null, Action<string> onQuarantined = null)
 		{
+			string root = GetRoot(record);
 			string source = Path.GetFullPath(record.WritePath);
 			string directory = Path.GetDirectoryName(source);
 			string staged = Path.Combine(directory, $".{Guid.NewGuid():N}.dps-write");
-			string quarantine = Path.Combine(directory, $".{Guid.NewGuid():N}.dps-recovery");
+			SaveRecovery recovery = null;
 			bool movedOriginal = false;
 			bool ownsStaged = false;
 			bool published = false;
@@ -246,50 +255,77 @@ namespace DTech.DataPersistence.Editor
 
 			try
 			{
+				SaveFileSafety.EnsurePath(root, source, allowRecreate, true);
 				if (allowRecreate)
 				{
 					Directory.CreateDirectory(directory);
+					SaveFileSafety.EnsurePath(root, source, true, true);
 				}
 
-				// Complete the entire write before touching the original. Flush failures cannot damage it.
+				// Preserve the old write-access precondition. A protected file must not
+				// become editable merely because the directory permits renaming.
+				using var original = allowRecreate ? null :
+					new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+				if (original != null && !ValidateCurrent(record, ReadFile(original), expectedCurrent, out error))
+				{
+					return false;
+				}
+
+				// Create an empty file, restrict access, then complete and flush the write before moving the original.
 				byte[] bytes = _strictUtf8.GetBytes(content);
 				using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
 				{
 					ownsStaged = true;
+				}
+
+				SaveFileSafety.RestrictStagedFile(staged, original != null ? source : null);
+				using (var stream = new FileStream(staged, FileMode.Open, FileAccess.Write, FileShare.None))
+				{
 					stream.Write(bytes, 0, bytes.Length);
 					stream.Flush(true);
 				}
 
 				onStaged?.Invoke(staged);
-				// Retain the read handle through publication to exclude cooperating writers.
-				using var original = allowRecreate ? null :
-					new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+				SaveFileSafety.EnsurePath(root, source, allowRecreate, true);
 				if (original != null)
 				{
-					if (!ValidateCurrent(record, ReadFile(original), expectedCurrent, out error))
+					// Move the actual file that would be overwritten, not a checked path.
+					// The original name is kept inside a unique sibling recovery directory.
+					recovery = SaveRecovery.Create(root, source);
+					SaveFileSafety.MoveWithoutOverwrite(source, recovery.RecoveryPath);
+					movedOriginal = true;
+					onQuarantined?.Invoke(recovery.RecoveryPath);
+					SaveFileSafety.EnsurePath(root, recovery.RecoveryPath, false, true);
+				}
+
+				using var verified = movedOriginal ?
+					new FileStream(recovery.RecoveryPath, FileMode.Open, FileAccess.Read,
+						FileShare.ReadWrite | FileShare.Delete) : null;
+				if (verified != null)
+				{
+					if (!ValidateCurrent(record, ReadFile(verified), expectedCurrent, out error))
 					{
 						return false;
 					}
 
-					// Move the actual file that would be overwritten, not a previously checked path.
-					MoveWithoutOverwrite(source, quarantine);
-					movedOriginal = true;
-					onQuarantined?.Invoke(quarantine);
+					SaveFileSafety.PreserveMetadata(staged, recovery.RecoveryPath);
+					SaveFileSafety.EnsurePath(root, staged, false, true);
+					using var prepared = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
+					using var preparedText = new StreamReader(prepared, _strictUtf8, false);
+					if (!string.Equals(preparedText.ReadToEnd(), content, StringComparison.Ordinal))
+					{
+						error = "Prepared save changed during metadata preservation. The original will be restored.";
+						return false;
+					}
 				}
 
-				using var verified = movedOriginal ?
-					new FileStream(quarantine, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete) : null;
-				if (verified != null && !ValidateCurrent(record, ReadFile(verified), expectedCurrent, out error))
-				{
-					return false;
-				}
-
+				SaveFileSafety.EnsurePath(root, source, true, true);
 				// A concurrent recreation must never be replaced, even if an overwrite was confirmed.
-				MoveWithoutOverwrite(staged, source);
+				SaveFileSafety.MoveWithoutOverwrite(staged, source);
 				published = true;
 				if (movedOriginal)
 				{
-					DeleteTemporary(quarantine);
+					DeleteTemporary(recovery.RecoveryPath);
 				}
 
 				return true;
@@ -303,9 +339,10 @@ namespace DTech.DataPersistence.Editor
 			{
 				if (movedOriginal && !published)
 				{
-					RestoreWithoutOverwrite(quarantine, source, ref error);
+					RestoreWithoutOverwrite(recovery, ref error);
 				}
 
+				recovery?.CleanEmptyDirectory();
 				if (ownsStaged && !published)
 				{
 					DeleteTemporary(staged);
@@ -313,15 +350,17 @@ namespace DTech.DataPersistence.Editor
 			}
 		}
 
-		private static void RestoreWithoutOverwrite(string quarantine, string source, ref string error)
+		private static string GetRoot(SaveRecord record)
 		{
-			try
+			return record.ScanRoot ?? Path.GetDirectoryName(Path.GetFullPath(record.WritePath));
+		}
+
+		private static void RestoreWithoutOverwrite(SaveRecovery recovery, ref string error)
+		{
+			if (!recovery.TryRestore(out string restoreError))
 			{
-				MoveWithoutOverwrite(quarantine, source);
-			}
-			catch (Exception)
-			{
-				error += $" Could not restore without overwriting the current save. Check the preserved file at: {quarantine}";
+				error += $" Could not restore without overwriting the current save. {restoreError} " +
+					$"Check the Recovery menu or the preserved file at: {recovery.RecoveryPath}";
 			}
 		}
 
@@ -336,44 +375,6 @@ namespace DTech.DataPersistence.Editor
 				Debug.LogWarning($"{LogPrefix} Could not clean temporary file {path}: {exception.Message}");
 			}
 		}
-
-		// Mono's File.Move implementation on Unix is not a compare-and-swap operation.
-		// Require the filesystem's atomic no-replace rename; fail safely if unsupported.
-		private static void MoveWithoutOverwrite(string source, string destination)
-		{
-			if (Application.platform == RuntimePlatform.WindowsEditor)
-			{
-				File.Move(source, destination);
-				return;
-			}
-
-			const int atCurrentDirectory = -100;
-			const uint renameExclusiveMac = 0x00000004;
-			const uint renameNoReplaceLinux = 1;
-			int result = Application.platform == RuntimePlatform.OSXEditor
-				? RenameMac(source, destination, renameExclusiveMac)
-				: RenameLinux(atCurrentDirectory, source, atCurrentDirectory, destination, renameNoReplaceLinux);
-			if (result == 0)
-			{
-				return;
-			}
-
-			int code = Marshal.GetLastWin32Error();
-			const int noSuchFile = 2;
-			if (code == noSuchFile)
-			{
-				throw new FileNotFoundException("The save no longer exists. Refresh the inspector.", source);
-			}
-
-			throw new IOException($"Could not safely move the save without replacing an existing file: {new Win32Exception(code).Message}");
-		}
-
-		[DllImport("libc", EntryPoint = "renamex_np", SetLastError = true)]
-		private static extern int RenameMac(string source, string destination, uint flags);
-
-		[DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
-		private static extern int RenameLinux(int sourceDirectory, string source, int destinationDirectory,
-			string destination, uint flags);
 
 		private static string ReadFile(FileStream stream)
 		{

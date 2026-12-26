@@ -8,10 +8,12 @@ namespace DTech.DataPersistence.Editor
 		public string Key { get; set; }
 		public string Location { get; set; }
 		public string WritePath { get; set; }
+		public string ScanRoot { get; set; }
+		public string MutationError { get; set; }
 		public string RawContent { get; set; }
 		public bool ContentLoaded { get; set; }
 		public bool HasEnvelope { get; set; }
-		public bool CanEdit => ContentLoaded && KeyVerified && HasEnvelope && Provider != null && Provider.CanEdit;
+		public bool CanEdit => string.IsNullOrEmpty(MutationError) && ContentLoaded && KeyVerified && HasEnvelope && Provider != null && Provider.CanEdit;
 		public SaveInspectorProvider Provider { get; set; }
 		public SaveInspectorContext Context => new SaveInspectorContext(Source, Key, Location, RawContent);
 		public SaveEntity Envelope { get; set; }
