@@ -96,14 +96,7 @@ namespace DTech.DataPersistence.Editor
 				KeyVerified = keyVerified,
 			};
 
-			if (SaveEnvelopeParser.TryParse(record.RawContent, out SaveEntity entity, out string parseError))
-			{
-				record.ApplyEnvelope(entity);
-			}
-			else
-			{
-				record.ParseError = parseError;
-			}
+			SaveEnvelopeParser.Apply(record);
 
 			return record;
 		}

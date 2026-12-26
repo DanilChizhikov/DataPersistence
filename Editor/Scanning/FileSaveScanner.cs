@@ -170,14 +170,7 @@ namespace DTech.DataPersistence.Editor
 				return record;
 			}
 
-			if (SaveEnvelopeParser.TryParse(record.RawContent, out SaveEntity entity, out string error))
-			{
-				record.ApplyEnvelope(entity);
-			}
-			else
-			{
-				record.ParseError = error;
-			}
+			SaveEnvelopeParser.Apply(record);
 
 			return record;
 		}

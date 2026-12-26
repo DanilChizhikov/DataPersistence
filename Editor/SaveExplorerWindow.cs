@@ -36,6 +36,9 @@ namespace DTech.DataPersistence.Editor
 		[SerializeField] private int _pendingSource;
 		[SerializeField] private int _pendingMode;
 		[SerializeField] private bool _hasPendingBuffer;
+		[SerializeField] private bool _pendingEncrypt;
+		[SerializeField] private string _pendingRawSnapshot;
+		[SerializeField] private string _pendingLocation;
 
 		private TwoPaneSplitView _splitter;
 		private ListView _list;
@@ -338,7 +341,7 @@ namespace DTech.DataPersistence.Editor
 
 			if (previous != null)
 			{
-				bool found = _listController.TrySelect(previous.Source, previous.Key, !preserveDetail);
+				bool found = _listController.TrySelect(previous.Source, previous.Key, previous.Location, !preserveDetail);
 				if (!found && !preserveDetail)
 				{
 					_detailPanel.SetRecord(null);
@@ -368,13 +371,19 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			var source = (SaveSource)_pendingSource;
-			if (_listController.TrySelect(source, _pendingKey) && _hasPendingBuffer)
+			if (_listController.TrySelect(source, _pendingKey, _pendingLocation) && _hasPendingBuffer)
 			{
-				_detailPanel.RestoreBuffer(_pendingMode, _pendingBuffer);
+				if (_detailPanel.Record.RawContent == _pendingRawSnapshot ||
+					EditorUtility.DisplayDialog(Title, "This save changed while the inspector was reloading. Restore your unsaved edits?", "Restore", "Discard"))
+				{
+					_detailPanel.RestoreBuffer(_pendingMode, _pendingBuffer, _pendingEncrypt);
+				}
 			}
 
 			_pendingKey = null;
 			_pendingBuffer = null;
+			_pendingRawSnapshot = null;
+			_pendingLocation = null;
 			_hasPendingBuffer = false;
 		}
 
@@ -386,10 +395,13 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			_pendingKey = _detailPanel.Record.Key;
+			_pendingLocation = _detailPanel.Record.Location;
 			_pendingSource = (int)_detailPanel.Record.Source;
 			_pendingMode = _detailPanel.CurrentMode;
-			_pendingBuffer = _detailPanel.CurrentBuffer;
 			_hasPendingBuffer = _detailPanel.IsDirty;
+			_pendingEncrypt = _detailPanel.CurrentEncrypt;
+			_pendingBuffer = _hasPendingBuffer ? _detailPanel.CurrentBuffer : null;
+			_pendingRawSnapshot = _hasPendingBuffer ? _detailPanel.Record.RawContent : null;
 		}
 
 		private void SelectionChangedHandler(SaveRecord record)

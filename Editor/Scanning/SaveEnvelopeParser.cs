@@ -1,83 +1,128 @@
 using System;
-using UnityEngine;
 
 namespace DTech.DataPersistence.Editor
 {
 	internal static class SaveEnvelopeParser
 	{
-		private const string ValueField = "\"Value\"";
-		private const string IsCryptedField = "\"IsCrypted\"";
-		private const string LastWriteTimeField = "\"LastWriteTime\"";
-		
-		public static bool TryParse(string raw, out SaveEntity entity, out string error)
+		public static void Apply(SaveRecord record)
+		{
+			record.Provider = null;
+			record.HasEnvelope = false;
+			record.IsCrypted = false;
+			record.LastWriteTime = 0L;
+			record.Envelope = default;
+
+			if (!SaveInspectorProviders.TryResolve(record.Context, out SaveInspectorProvider provider, out string error)
+				|| !TryParse(provider, record.Context, out SaveEntity entity, out error))
+			{
+				record.ParseError = error;
+				return;
+			}
+
+			record.Provider = provider;
+			record.ApplyEnvelope(entity);
+		}
+
+		public static bool TryParse(SaveInspectorProvider provider, SaveInspectorContext context,
+			out SaveEntity entity, out string error)
 		{
 			entity = default;
-
-			if (string.IsNullOrWhiteSpace(raw))
+			if (provider == null)
 			{
-				error = "Empty content.";
-				return false;
-			}
-
-			if (!LooksLikeJsonObject(raw))
-			{
-				error = "Not a JSON object.";
-				return false;
-			}
-
-			if (raw.IndexOf(ValueField, StringComparison.Ordinal) < 0 ||
-				raw.IndexOf(IsCryptedField, StringComparison.Ordinal) < 0 ||
-				raw.IndexOf(LastWriteTimeField, StringComparison.Ordinal) < 0)
-			{
-				error = "Not a SaveEntity envelope.";
+				error = "A SaveInspectorProvider is required for this format.";
 				return false;
 			}
 
 			try
 			{
-				entity = JsonUtility.FromJson<SaveEntity>(raw);
+				if (!provider.CanInspect(context))
+				{
+					error = "The edited content does not match the selected Save Inspector provider.";
+					return false;
+				}
+
+				entity = provider.Serializer.Deserialize<SaveEntity>(context.RawContent);
+				if (entity.Value == null || entity.LastWriteTime < 0 || entity.LastWriteTime > DateTime.MaxValue.Ticks)
+				{
+					error = "The provider did not deserialize a valid SaveEntity envelope.";
+					return false;
+				}
 			}
-			catch (Exception exception)
+			catch (Exception)
 			{
-				error = exception.Message;
+				error = "The Save Inspector provider could not deserialize this envelope.";
 				return false;
 			}
 
 			error = null;
 			return true;
 		}
-		
-		public static string BuildEnvelope(string value, bool isCrypted, long lastWriteTime)
-		{
-			var entity = new SaveEntity
-			{
-				Value = value,
-				IsCrypted = isCrypted,
-				LastWriteTime = lastWriteTime,
-			};
 
-			return JsonUtility.ToJson(entity);
-		}
-
-		public static bool LooksLikeJsonObject(string raw)
+		public static bool TryDecode(SaveRecord record, string password, out string displayValue, out string error)
 		{
-			if (string.IsNullOrEmpty(raw))
+			displayValue = null;
+			try
 			{
+				string payload = record.Envelope.Value;
+				if (record.IsCrypted)
+				{
+					payload = record.Provider.CreateCryptographer(password).Decrypt(payload);
+				}
+
+				displayValue = record.Provider.FormatPayload(record.Context, payload);
+				if (displayValue == null)
+				{
+					throw new InvalidOperationException();
+				}
+			}
+			catch (Exception)
+			{
+				error = "The provider could not display this payload. Check the password or provider implementation.";
 				return false;
 			}
 
-			for (int i = 0; i < raw.Length; i++)
-			{
-				char symbol = raw[i];
-				if (char.IsWhiteSpace(symbol))
-				{
-					continue;
-				}
+			error = null;
+			return true;
+		}
 
-				return symbol == '{';
+		public static bool TryBuild(SaveRecord record, string displayValue, bool encrypt, string password,
+			out string content, out string error)
+		{
+			content = null;
+			if (!record.CanEdit)
+			{
+				error = "This save is read-only. A matching editable SaveInspectorProvider is required.";
+				return false;
 			}
 
-			return false;
+			try
+			{
+				string payload = record.Provider.ParsePayload(record.Context, displayValue);
+				if (payload == null)
+				{
+					throw new InvalidOperationException();
+				}
+
+				if (encrypt)
+				{
+					payload = record.Provider.CreateCryptographer(password).Encrypt(payload);
+				}
+
+				content = record.Provider.Serializer.Serialize(new SaveEntity
+				{
+					Value = payload,
+					IsCrypted = encrypt,
+					LastWriteTime = DateTime.Now.Ticks,
+				});
+			}
+			catch (Exception)
+			{
+				error = "The provider could not encode the edited payload. Check the value, password and provider implementation.";
+				return false;
+			}
+
+			error = null;
+			return true;
 		}
 	}
 }

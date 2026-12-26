@@ -35,12 +35,14 @@ namespace DTech.DataPersistence.Editor
 		public SaveRecord Record => _record;
 		public int CurrentMode => _mode;
 		public string CurrentBuffer => _editorField.value;
+		public bool CurrentEncrypt => _encryptToggle.value;
 
 		private SaveRecord _record;
 		private int _mode = RawMode;
 		private string _baseline = string.Empty;
-		private string _decryptError;
+		private string _displayError;
 		private bool _suppressTextCallback;
+		private bool _baselineEncrypt;
 
 		public SaveDetailPanel(VisualElement host)
 		{
@@ -75,7 +77,7 @@ namespace DTech.DataPersistence.Editor
 		public void SetRecord(SaveRecord record)
 		{
 			_record = record;
-			_decryptError = null;
+			_displayError = null;
 			IsDirty = false;
 
 			bool hasRecord = record != null;
@@ -93,7 +95,7 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			_encryptToggle.SetValueWithoutNotify(record.IsCrypted);
-			_mode = RawMode;
+			_mode = CanUseValueMode() && (!record.IsCrypted || SavePasswordStore.HasPassword) ? ValueMode : RawMode;
 			ApplyMode();
 		}
 
@@ -114,19 +116,24 @@ namespace DTech.DataPersistence.Editor
 			UpdateWarning();
 		}
 		
-		public void RestoreBuffer(int mode, string buffer)
+		public void RestoreBuffer(int mode, string buffer, bool encrypt)
 		{
-			if (_record == null || buffer == null)
+			if (_record == null || buffer == null || !_record.CanEdit || (mode == ValueMode && !CanUseValueMode()))
 			{
 				return;
 			}
 
-			_mode = mode == ValueMode && CanUseValueMode() ? ValueMode : RawMode;
+			_mode = mode;
 			ApplyMode();
-			SetBuffer(buffer);
-			IsDirty = !string.Equals(buffer, _baseline, StringComparison.Ordinal);
-			UpdateTitle();
-			UpdateWarning();
+			if (_mode != mode)
+			{
+				// A Value buffer must never be restored into Raw mode after a failed decode.
+				return;
+			}
+
+			_editorField.SetValueWithoutNotify(buffer);
+			_encryptToggle.SetValueWithoutNotify(encrypt);
+			UpdateDirty();
 		}
 
 		public bool ConfirmDiscardIfDirty()
@@ -150,7 +157,10 @@ namespace DTech.DataPersistence.Editor
 			_valueToggle.EnableInClassList(SelectedClass, _mode == ValueMode);
 
 			SetBuffer(BuildBuffer());
+			_baselineEncrypt = _record != null && _record.IsCrypted;
+			_encryptToggle.SetValueWithoutNotify(_baselineEncrypt);
 			IsDirty = false;
+			_editorField.isReadOnly = _record == null || !_record.CanEdit;
 
 			UpdateTitle();
 			UpdateMeta();
@@ -170,18 +180,13 @@ namespace DTech.DataPersistence.Editor
 				return _record.RawContent ?? string.Empty;
 			}
 
-			if (!_record.IsCrypted)
+			if (SaveEnvelopeParser.TryDecode(_record, SavePasswordStore.Password, out string plain, out string error))
 			{
-				return _record.Envelope.Value ?? string.Empty;
-			}
-
-			if (SavePasswordStore.TryDecrypt(_record.Envelope.Value, out string plain, out string error))
-			{
-				_decryptError = null;
+				_displayError = null;
 				return plain;
 			}
-			
-			_decryptError = error;
+
+			_displayError = error;
 			_mode = RawMode;
 			_rawToggle.SetValueWithoutNotify(true);
 			_valueToggle.SetValueWithoutNotify(false);
@@ -208,16 +213,16 @@ namespace DTech.DataPersistence.Editor
 					? _record.ParseError
 					: "No save envelope to unwrap.";
 			}
-			else if (!string.IsNullOrEmpty(_decryptError))
+			else if (!string.IsNullOrEmpty(_displayError))
 			{
-				_valueToggle.tooltip = $"Decryption failed: {_decryptError}.";
+				_valueToggle.tooltip = $"Decryption failed: {_displayError}.";
 			}
 			else
 			{
 				_valueToggle.tooltip = "Show the payload inside the envelope, decrypted when possible.";
 			}
 
-			_encryptToggle.SetEnabled(_mode == ValueMode);
+			_encryptToggle.SetEnabled(_mode == ValueMode && _record != null && _record.CanEdit);
 		}
 
 		private void UpdateTitle()
@@ -243,20 +248,19 @@ namespace DTech.DataPersistence.Editor
 			DateTime timestamp = _record.GetLastWriteDateTime();
 			string time = timestamp == DateTime.MinValue ? "unknown" : timestamp.ToString(TimeFormat);
 			string crypted = _record.IsCrypted ? "encrypted" : "plain";
-			_detailMeta.text = $"{_record.Location}  ·  {crypted}  ·  {time}";
+			string provider = _record.Provider?.GetType().Name ?? "No provider";
+			_detailMeta.text = $"{_record.Location}  ·  {crypted}  ·  {time}  ·  {provider}";
 		}
 
 		private void UpdateButtons()
 		{
-			bool hasRecord = _record != null;
-			_revertButton.SetEnabled(hasRecord && IsDirty);
-			_deleteButton.SetEnabled(hasRecord);
-			
-			bool canSave = hasRecord && _record.KeyVerified && _record.ContentLoaded;
-			_saveButton.SetEnabled(canSave);
-			_saveButton.tooltip = hasRecord && !_record.KeyVerified
-				? "Registry key name could not be verified; editing would create a duplicate key."
-				: string.Empty;
+			bool canEdit = _record != null && _record.CanEdit;
+			_revertButton.SetEnabled(canEdit && IsDirty);
+			_deleteButton.SetEnabled(canEdit);
+			_saveButton.SetEnabled(canEdit && IsDirty);
+			_saveButton.tooltip = canEdit ? string.Empty :
+				"Read-only: this save requires a matching editable provider and a verified key.";
+			_deleteButton.tooltip = _saveButton.tooltip;
 		}
 
 		private void UpdateWarning()
@@ -267,9 +271,27 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			if (!string.IsNullOrEmpty(_decryptError))
+			if (!string.IsNullOrEmpty(_displayError))
 			{
-				SetWarning($"Decryption failed: {_decryptError}. Edit in Raw mode or fix the password.");
+				SetWarning(_displayError);
+				return;
+			}
+
+			if (!_record.ContentLoaded || !_record.HasEnvelope)
+			{
+				SetWarning((_record.ParseError ?? "Unsupported format.") + " Raw content is read-only.");
+				return;
+			}
+
+			if (!_record.KeyVerified)
+			{
+				SetWarning("This PlayerPrefs key could not be verified. Editing and deletion are disabled.");
+				return;
+			}
+
+			if (!_record.Provider.CanEdit)
+			{
+				SetWarning("The matching Save Inspector provider allows viewing only.");
 				return;
 			}
 
@@ -282,25 +304,11 @@ namespace DTech.DataPersistence.Editor
 			if (_mode == ValueMode && _encryptToggle.value)
 			{
 				SetWarning(
-					"Saving re-encrypts with the toolbar password. If it differs from the game's password, this save becomes unreadable.");
+					"Saving re-encrypts using the matching provider and toolbar password. Use the game's encryption settings.");
 
 				return;
 			}
 
-			if (_mode == RawMode && !_record.HasEnvelope && _record.ContentLoaded &&
-				SaveEnvelopeParser.LooksLikeJsonObject(_editorField.value))
-			{
-				SetWarning(
-					"Not a SaveEntity envelope (expects Value / IsCrypted / LastWriteTime). The game will fail to load this key.");
-
-				return;
-			}
-
-			if (!_record.ContentLoaded && !string.IsNullOrEmpty(_record.ParseError))
-			{
-				SetWarning(_record.ParseError);
-				return;
-			}
 
 			SetWarning(IsDirty ? "Unsaved changes." : string.Empty);
 		}
@@ -319,17 +327,22 @@ namespace DTech.DataPersistence.Editor
 			_suppressTextCallback = false;
 		}
 
-		private void EditorValueChangedHandler(ChangeEvent<string> evt)
+		private void UpdateDirty()
 		{
-			if (_suppressTextCallback || _record == null)
-			{
-				return;
-			}
-
-			IsDirty = !string.Equals(evt.newValue, _baseline, StringComparison.Ordinal);
+			IsDirty = _record != null && _record.CanEdit &&
+				(!string.Equals(_editorField.value, _baseline, StringComparison.Ordinal)
+				|| (_mode == ValueMode && _encryptToggle.value != _baselineEncrypt));
 			UpdateTitle();
 			UpdateWarning();
 			UpdateButtons();
+		}
+
+		private void EditorValueChangedHandler(ChangeEvent<string> evt)
+		{
+			if (!_suppressTextCallback)
+			{
+				UpdateDirty();
+			}
 		}
 
 		private void RawToggleChangedHandler(ChangeEvent<bool> evt)
@@ -356,19 +369,12 @@ namespace DTech.DataPersistence.Editor
 
 		private void EncryptToggleChangedHandler(ChangeEvent<bool> evt)
 		{
-			if (_mode == ValueMode && _record != null)
-			{
-				IsDirty = true;
-				UpdateTitle();
-				UpdateButtons();
-			}
-
-			UpdateWarning();
+			UpdateDirty();
 		}
 
 		private void SwitchMode(int mode)
 		{
-			if (_mode == mode)
+			if (_mode == mode || (mode == ValueMode && !CanUseValueMode()))
 			{
 				return;
 			}
@@ -381,7 +387,7 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			_mode = mode;
-			_decryptError = null;
+			_displayError = null;
 			ApplyMode();
 		}
 
@@ -397,16 +403,14 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			SetBuffer(_baseline);
-			IsDirty = false;
-			UpdateTitle();
-			UpdateWarning();
-			UpdateButtons();
+			_editorField.SetValueWithoutNotify(_baseline);
+			_encryptToggle.SetValueWithoutNotify(_baselineEncrypt);
+			UpdateDirty();
 		}
 
 		private void SaveClickedHandler()
 		{
-			if (_record == null)
+			if (_record == null || !_record.CanEdit || !IsDirty)
 			{
 				return;
 			}
@@ -452,24 +456,13 @@ namespace DTech.DataPersistence.Editor
 				return true;
 			}
 
-			bool encrypt = _encryptToggle.value;
-			string payload = buffer;
-
-			if (encrypt && !SavePasswordStore.TryEncrypt(buffer, out payload, out string encryptError))
-			{
-				content = null;
-				error = $"Failed to encrypt: {encryptError}.";
-				return false;
-			}
-			
-			content = SaveEnvelopeParser.BuildEnvelope(payload, encrypt, DateTime.Now.Ticks);
-			error = null;
-			return true;
+			return SaveEnvelopeParser.TryBuild(_record, buffer, _encryptToggle.value, SavePasswordStore.Password,
+				out content, out error);
 		}
 
 		private void DeleteClickedHandler()
 		{
-			if (_record == null)
+			if (_record == null || !_record.CanEdit)
 			{
 				return;
 			}

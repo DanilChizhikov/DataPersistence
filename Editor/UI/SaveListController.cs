@@ -82,7 +82,7 @@ namespace DTech.DataPersistence.Editor
 		/// Selects a record by identity. Pass notify: false to keep the detail pane untouched,
 		/// which is what preserves an unsaved buffer across a refresh.
 		/// </summary>
-		public bool TrySelect(SaveSource source, string key, bool notify = true)
+		public bool TrySelect(SaveSource source, string key, string location, bool notify = true)
 		{
 			if (string.IsNullOrEmpty(key))
 			{
@@ -92,7 +92,8 @@ namespace DTech.DataPersistence.Editor
 			for (int i = 0; i < _filtered.Count; i++)
 			{
 				SaveRecord record = _filtered[i];
-				if (record.Source == source && string.Equals(record.Key, key, StringComparison.Ordinal))
+				if (record.Source == source && string.Equals(record.Key, key, StringComparison.Ordinal)
+					&& string.Equals(record.Location, location, StringComparison.Ordinal))
 				{
 					_suppressSelectionCallback = true;
 					_list.SetSelectionWithoutNotify(new[] { i });
@@ -243,7 +244,7 @@ namespace DTech.DataPersistence.Editor
 			row.Source.text = record.Source == SaveSource.File ? "FILE" : "PREF";
 			row.Key.text = record.Key;
 			row.Key.tooltip = record.ParseError ?? record.Location;
-			row.Badge.text = record.IsCrypted ? "AES" : string.Empty;
+			row.Badge.text = record.IsCrypted ? "ENC" : string.Empty;
 
 			DateTime timestamp = record.GetLastWriteDateTime();
 			row.Time.text = timestamp == DateTime.MinValue ? "-" : timestamp.ToString(TimeFormat);

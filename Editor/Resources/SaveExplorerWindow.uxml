@@ -35,9 +35,9 @@
 
                     <uie:Toolbar name="detail-toolbar" class="dps-detail-toolbar">
                         <uie:ToolbarToggle name="tgl-mode-raw" text="Raw" class="dps-mode-toggle"
-                                           tooltip="Show exactly what is stored. Saving writes the text verbatim."/>
+                                           tooltip="Show stored text. Unknown formats are read-only."/>
                         <uie:ToolbarToggle name="tgl-mode-value" text="Value" class="dps-mode-toggle"
-                                           tooltip="Show the payload inside the envelope, decrypted when possible."/>
+                                           tooltip="Show the payload through its matching Save Inspector provider."/>
                         <ui:VisualElement class="dps-tb-spacer"/>
                         <uie:ToolbarToggle name="tgl-encrypt" text="Encrypt" class="dps-tb-btn"
                                            tooltip="Encrypt the payload when saving in Value mode."/>

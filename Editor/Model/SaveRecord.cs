@@ -11,6 +11,9 @@ namespace DTech.DataPersistence.Editor
 		public string RawContent { get; set; }
 		public bool ContentLoaded { get; set; }
 		public bool HasEnvelope { get; set; }
+		public bool CanEdit => ContentLoaded && KeyVerified && HasEnvelope && Provider != null && Provider.CanEdit;
+		public SaveInspectorProvider Provider { get; set; }
+		public SaveInspectorContext Context => new SaveInspectorContext(Source, Key, Location, RawContent);
 		public SaveEntity Envelope { get; set; }
 		public bool IsCrypted { get; set; }
 		public long LastWriteTime { get; set; }
@@ -23,7 +26,7 @@ namespace DTech.DataPersistence.Editor
 		
 		public DateTime GetLastWriteDateTime()
 		{
-			return LastWriteTime > 0L ? new DateTime(LastWriteTime) : DiskTimestamp;
+			return LastWriteTime > 0L && LastWriteTime <= DateTime.MaxValue.Ticks ? new DateTime(LastWriteTime) : DiskTimestamp;
 		}
 
 		public void ApplyEnvelope(SaveEntity entity)

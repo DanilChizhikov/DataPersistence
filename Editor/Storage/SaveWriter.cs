@@ -57,6 +57,29 @@ namespace DTech.DataPersistence.Editor
 				return false;
 			}
 
+			if (!record.CanEdit)
+			{
+				error = "This save is read-only. A matching editable SaveInspectorProvider is required.";
+				return false;
+			}
+
+			var context = new SaveInspectorContext(record.Source, record.Key, record.Location, content);
+			if (!SaveInspectorProviders.TryResolve(context, out SaveInspectorProvider provider, out error))
+			{
+				return false;
+			}
+
+			if (provider.GetType() != record.Provider.GetType())
+			{
+				error = "Editing cannot change the save's provider.";
+				return false;
+			}
+
+			if (!SaveEnvelopeParser.TryParse(record.Provider, context, out SaveEntity entity, out error))
+			{
+				return false;
+			}
+
 			try
 			{
 				if (record.Source == SaveSource.File)
@@ -87,17 +110,7 @@ namespace DTech.DataPersistence.Editor
 			record.ContentLoaded = true;
 			record.SizeBytes = System.Text.Encoding.UTF8.GetByteCount(content);
 
-			if (SaveEnvelopeParser.TryParse(content, out SaveEntity entity, out string parseError))
-			{
-				record.ApplyEnvelope(entity);
-			}
-			else
-			{
-				record.HasEnvelope = false;
-				record.IsCrypted = false;
-				record.LastWriteTime = 0L;
-				record.ParseError = parseError;
-			}
+			record.ApplyEnvelope(entity);
 
 			error = null;
 			return true;
@@ -108,6 +121,12 @@ namespace DTech.DataPersistence.Editor
 			if (record == null)
 			{
 				error = "No save selected.";
+				return false;
+			}
+
+			if (!record.CanEdit)
+			{
+				error = "This save is read-only or its key is unverified.";
 				return false;
 			}
 

@@ -56,6 +56,9 @@ For example `https://github.com/DanilChizhikov/DataPersistence.git#v1.0.0`.
 ## Basic Usage
 ```csharp
 using DTech.DataPersistence;
+using DTech.DataPersistence.Serializers;
+using DTech.DataPersistence.StorageProviders.Binary;
+using DTech.DataPersistence.Cryptographers.Aes;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -67,7 +70,7 @@ public class GameManager : MonoBehaviour
     {
         // Initialize with default configuration
         var serializer = new UnityJsonSerializer();
-        var storage = new BinaryStorageProvider(new BinaryProviderOptions(".save"));
+        var storage = new FileStorageProvider(new FileProviderOptions(".save"));
         var crypto = new AesCryptographer(new AesConfig("your-secure-password"));
         
         _saveService = new SaveService(serializer, crypto, storage);
@@ -130,13 +133,38 @@ public class CustomCryptographer : ICryptographer
 ```
 
 ### Custom Serializers
-Implement `ISerializer`to create your own serialization solution:
+
+Implement the existing `ISerializer` interface and pass an instance directly to
+`SaveService`. No attribute, registry, or editor dependency is required at runtime.
+The same serializer handles both the payload and the package's save envelope, so
+existing implementations continue to work without any changes to their stored format.
+
+For example, the following deliberately simple custom format adds a marker and
+encodes JSON as Base64. Base64 is not encryption.
+
 ```csharp
-public class CustomSerializer : ISerializer
+using System;
+using System.Text;
+using DTech.DataPersistence;
+using UnityEngine;
+
+public sealed class Base64Serializer : ISerializer
 {
-    public string Serialize(object obj) { /* ... */ }
-    public T Deserialize<T>(string data) { /* ... */ }
+    public string Serialize(object value) => Encode(JsonUtility.ToJson(value));
+    public T Deserialize<T>(string data) => JsonUtility.FromJson<T>(Decode(data));
+
+    public static string Encode(string value) =>
+        "save64:" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    public static string Decode(string value) =>
+        Encoding.UTF8.GetString(Convert.FromBase64String(value.Substring(7)));
 }
+```
+
+Create the service in the same way as before, substituting your serializer:
+
+```csharp
+ISaveService service = new SaveService(new Base64Serializer(), crypto, storage);
 ```
 
 ## Editor Tools
@@ -144,21 +172,66 @@ public class CustomSerializer : ISerializer
 ### Save Explorer
 Open it from `Window > DTech > Data Persistence > Saves`.
 
-The window lists every save it can find and lets you inspect and edit it:
+- **File saves** are discovered by scanning `Application.persistentDataPath`. The key is the relative file name without its extension. The `Types` menu controls file extensions; `All Files` removes the filter.
+- **PlayerPrefs** string values are enumerated on macOS and Windows editors. Only file saves are listed on Linux editors.
+- The built-in provider recognizes the standard `UnityJsonSerializer` envelope with the `Value`, `IsCrypted` and `LastWriteTime` fields.
+- **Value** shows the payload through its matching inspector provider. Encrypted saves use the provider's cryptographer and toolbar password.
+- **Raw** shows the stored text. For known editable formats, raw edits must still match the same provider and deserialize as a valid envelope.
+- Unknown formats are shown as **read-only Raw** with a message explaining how to add a `SaveInspectorProvider`. Binary or oversized files cannot be loaded by the text scanner. Custom storage outside the supported files and PlayerPrefs is not scanned automatically.
 
-- **File saves** are discovered by scanning `Application.persistentDataPath`. The key is the file name without its extension. Which extensions are scanned is configurable through the `Types` menu, and `All Files` lifts the filter entirely.
-- **PlayerPrefs** are enumerated on macOS and Windows editors. Linux editors are not supported — file saves are still listed, and the window says so in its footer.
+### Custom Save Inspector Providers
 
-Each save can be edited in one of two modes:
+A runtime serializer never needs an editor provider to save or load data. To make
+its format available for viewing and editing in Save Explorer, implement
+`SaveInspectorProvider` in an Editor folder or Editor-only assembly. If using an
+assembly definition, reference `com.dtech.data-persistence` and
+`com.dtech.data-persistence.editor` as well as your serializer's assembly.
 
-- **Raw** shows exactly what is stored, envelope and all. Saving writes the text back verbatim, so this mode always works — even for a corrupted save, an unknown password, or a file that was never written by this package.
-- **Value** shows the payload inside the envelope, decrypted when the password is known. Saving rebuilds the envelope and refreshes its timestamp, optionally re-encrypting.
+For the Base64 example above:
 
-The `Password` field in the toolbar supplies the AES password used by `Value` mode.
+```csharp
+using System;
+using DTech.DataPersistence;
+using DTech.DataPersistence.Editor;
 
-> ⚠️ The password is cached in `EditorPrefs` **in plain text**. This is a convenience for development machines, not a secure store.
+public sealed class Base64SaveInspectorProvider : SaveInspectorProvider
+{
+    private readonly ISerializer _serializer = new Base64Serializer();
 
-> ⚠️ Edits are written straight to disk or to PlayerPrefs, with no backup and no undo. Re-encrypting with a password that differs from the game's will make a save unreadable.
+    public override ISerializer Serializer => _serializer;
+
+    public override bool CanInspect(SaveInspectorContext context) =>
+        context.RawContent.StartsWith("save64:", StringComparison.Ordinal);
+
+    public override string FormatPayload(SaveInspectorContext context, string payload) =>
+        Base64Serializer.Decode(payload);
+
+    public override string ParsePayload(SaveInspectorContext context, string displayValue) =>
+        Base64Serializer.Encode(displayValue);
+}
+```
+
+The inspector discovers concrete providers automatically through Unity's TypeCache;
+use a parameterless constructor. No runtime or manual registration is needed.
+`CanInspect` must unambiguously identify your game's format using the raw content,
+source, key, or location. A matching custom provider takes precedence over the
+built-in provider; if multiple custom providers match, editing is disabled until
+the predicates are made unambiguous.
+
+Use the same serializer as your runtime save service. Override
+`FormatPayload` and `ParsePayload` only when a reversible conversion is needed
+to make the serialized payload readable. Override `CanEdit => false` if the
+conversion is read-only. If the game uses a custom cryptographer, override
+`CreateCryptographer(string password)` to return that implementation; the default
+is the package's AES cryptographer. If a custom serializer uses the same outer
+JSON fields as the built-in format, identify its saves explicitly in a provider
+so the correct payload conversion and cryptography are used.
+
+> The toolbar password is cached in `EditorPrefs` in plain text; use only development credentials.
+
+> Edits are written directly to disk or PlayerPrefs, with no backup or undo. Use
+> the same encryption settings as the game. Save Explorer cannot infer a
+> custom format or cryptographer from arbitrary stored text.
 
 ## API Reference
 
@@ -169,11 +242,11 @@ The `Password` field in the toolbar supplies the AES password used by `Value` mo
 - `void Remove(string key)` - Removes data for the key
 
 ## Testing
-The project includes a comprehensive set of unit tests that verify the correct operation of the object pool. All tests are passing successfully.
+The package includes tests for serializers, cryptography, storage, the save service and the Editor inspector.
 
 To run the tests:
 1. Open the Test Runner window (Window > General > Test Runner)
-2. Select PlayMode tests
+2. Select EditMode or PlayMode tests
 3. Click "Run All"
 
 ## License
