@@ -1,7 +1,5 @@
 using System;
-using System.Runtime.Serialization.Json;
 using System.Text;
-using System.Xml;
 
 namespace DTech.DataPersistence.Editor
 {
@@ -25,7 +23,7 @@ namespace DTech.DataPersistence.Editor
 
 			// Validate first. Only whitespace outside JSON strings is changed; numeric
 			// lexemes, escape sequences, key order and strings remain untouched.
-			if (!IsValidJson(trimmed))
+			if (!IsValidJson(value))
 			{
 				return value;
 			}
@@ -101,31 +99,235 @@ namespace DTech.DataPersistence.Editor
 			output.Append('\n').Append(' ', depth * 2);
 		}
 
-		private static bool IsValidJson(string value)
+		internal static bool IsValidJson(string value)
 		{
-			try
+			return !string.IsNullOrEmpty(value) && value.Length <= MaxOutputLength &&
+				new JsonSyntax(value).ReadDocument();
+		}
+
+		// A syntax-only reader keeps the original tokens intact and avoids accepting
+		// permissive deserializer extensions (trailing commas, unquoted keys or NaN).
+		private sealed class JsonSyntax
+		{
+			private readonly string _text;
+			private int _position;
+
+			public JsonSyntax(string text)
 			{
-				var quotas = new XmlDictionaryReaderQuotas
+				_text = text;
+			}
+
+			public bool ReadDocument()
+			{
+				SkipWhitespace();
+				if (Peek() != '{' && Peek() != '[')
 				{
-					MaxDepth = MaxDepth + 1,
-					MaxStringContentLength = MaxOutputLength,
-					MaxArrayLength = MaxOutputLength,
-					MaxBytesPerRead = 4096,
-					MaxNameTableCharCount = MaxOutputLength,
-				};
-				using XmlDictionaryReader reader = JsonReaderWriterFactory.CreateJsonReader(Encoding.UTF8.GetBytes(value), quotas);
-				while (reader.Read())
-				{
+					return false;
 				}
+
+				if (!ReadValue(0))
+				{
+					return false;
+				}
+
+				SkipWhitespace();
+				return _position == _text.Length;
+			}
+
+			private bool ReadValue(int depth)
+			{
+				SkipWhitespace();
+				if (depth > MaxDepth)
+				{
+					return false;
+				}
+
+				switch (Peek())
+				{
+					case '{': return ReadContainer('}', true, depth);
+					case '[': return ReadContainer(']', false, depth);
+					case '"': return ReadString();
+					case 't': return ReadLiteral("true");
+					case 'f': return ReadLiteral("false");
+					case 'n': return ReadLiteral("null");
+					default: return ReadNumber();
+				}
+			}
+
+			private bool ReadContainer(char close, bool isObject, int depth)
+			{
+				_position++;
+				SkipWhitespace();
+				if (Consume(close))
+				{
+					return true;
+				}
+
+				do
+				{
+					SkipWhitespace();
+					if (isObject)
+					{
+						if (!ReadString())
+						{
+							return false;
+						}
+						SkipWhitespace();
+						if (!Consume(':'))
+						{
+							return false;
+						}
+					}
+
+					if (!ReadValue(depth + 1))
+					{
+						return false;
+					}
+
+					SkipWhitespace();
+					if (Consume(close))
+					{
+						return true;
+					}
+				}
+				while (Consume(','));
+
+				return false;
+			}
+
+			private bool ReadString()
+			{
+				if (!Consume('"'))
+				{
+					return false;
+				}
+
+				while (_position < _text.Length)
+				{
+					char symbol = _text[_position++];
+					if (symbol == '"')
+					{
+						return true;
+					}
+
+					if (symbol < ' ')
+					{
+						return false;
+					}
+
+					if (symbol != '\\')
+					{
+						continue;
+					}
+
+					char escape = Peek();
+					if (escape == 'u')
+					{
+						_position++;
+						for (int i = 0; i < 4; i++)
+						{
+							char digit = Peek();
+							if (!IsDigit(digit) && !(digit >= 'A' && digit <= 'F') && !(digit >= 'a' && digit <= 'f'))
+							{
+								return false;
+							}
+							_position++;
+						}
+					}
+					else if (escape == '"' || escape == '\\' || escape == '/' || escape == 'b' ||
+						escape == 'f' || escape == 'n' || escape == 'r' || escape == 't')
+					{
+						_position++;
+					}
+					else
+					{
+						return false;
+					}
+				}
+
+				return false;
+			}
+
+			private bool ReadNumber()
+			{
+				Consume('-');
+				if (!Consume('0') && !ReadDigits())
+				{
+					return false;
+				}
+
+				if (Consume('.') && !ReadDigits())
+				{
+					return false;
+				}
+
+				if (Consume('e') || Consume('E'))
+				{
+					if (!Consume('+'))
+					{
+						Consume('-');
+					}
+
+					if (!ReadDigits())
+					{
+						return false;
+					}
+				}
+
 				return true;
 			}
-			catch (XmlException)
+
+			private bool ReadDigits()
 			{
-				return false;
+				int start = _position;
+				while (IsDigit(Peek()))
+				{
+					_position++;
+				}
+
+				return _position > start;
 			}
-			catch (System.Runtime.Serialization.SerializationException)
+
+			private bool ReadLiteral(string literal)
 			{
-				return false;
+				foreach (char expected in literal)
+				{
+					if (!Consume(expected))
+					{
+						return false;
+					}
+				}
+
+				return true;
+			}
+
+			private char Peek()
+			{
+				return _position < _text.Length ? _text[_position] : '\0';
+			}
+
+			private bool Consume(char symbol)
+			{
+				if (_position >= _text.Length || _text[_position] != symbol)
+				{
+					return false;
+				}
+
+				_position++;
+				return true;
+			}
+
+			private void SkipWhitespace()
+			{
+				while (Peek() == ' ' || Peek() == '\t' || Peek() == '\r' || Peek() == '\n')
+				{
+					_position++;
+				}
+			}
+
+			private static bool IsDigit(char symbol)
+			{
+				return symbol >= '0' && symbol <= '9';
 			}
 		}
 	}

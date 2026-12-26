@@ -443,14 +443,20 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			bool exists = SaveWriter.Exists(_record);
+			if (!SaveWriter.TryReadCurrent(_record, out string current, out string readError))
+			{
+				EditorUtility.DisplayDialog(Title, readError, "OK");
+				return;
+			}
+
+			bool exists = current != null;
 			if (!exists && !EditorUtility.DisplayDialog(Title,
 					$"'{_record.Key}' no longer exists at {_record.Location}. Recreate it?", "Create", "Cancel"))
 			{
 				return;
 			}
 
-			bool changed = exists && SaveWriter.HasChangedOnDisk(_record);
+			bool changed = exists && !string.Equals(current, _record.RawContent, StringComparison.Ordinal);
 			if (changed &&
 				!EditorUtility.DisplayDialog(Title,
 					$"'{_record.Key}' changed since it was loaded. Overwrite?", "Overwrite", "Cancel"))
@@ -464,7 +470,7 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			if (!SaveWriter.TryWrite(_record, content, out string writeError, allowRecreate: !exists, allowOverwrite: changed))
+			if (!SaveWriter.TryWrite(_record, content, out string writeError, allowRecreate: !exists, expectedCurrent: current))
 			{
 				EditorUtility.DisplayDialog(Title, $"Failed to save '{_record.Key}':\n{writeError}", "OK");
 				return;

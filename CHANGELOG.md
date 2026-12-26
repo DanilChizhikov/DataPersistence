@@ -9,6 +9,7 @@
 - Editor-only ``SaveInspectorProvider`` extension point for custom serializers, payload conversion and cryptography; unsupported or ambiguous formats are read-only
 
 ### Fixed
+- Protect save writes and deletion against stale versions and failed file publication; verify Windows editor PlayerPrefs keys and bound external process scanning; reject invalid JSON in Value mode
 - Prevent writing or deleting unrecognized save envelopes, changed providers or unverified PlayerPrefs keys
 - Preserve unsaved value edits across reloads only when the provider still matches; offer to copy incompatible edits instead, and distinguish files with the same key
 - Fix the Save Explorer layout, improve the search and password toolbar, save rows and empty states

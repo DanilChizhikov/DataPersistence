@@ -1,10 +1,13 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 using System.Threading.Tasks;
 using DTech.DataPersistence.Cryptographers.Aes;
 using DTech.DataPersistence.Serializers;
 using NUnit.Framework;
+using Microsoft.Win32;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -120,7 +123,7 @@ namespace DTech.DataPersistence.Editor.Tests
 					: "not a supported save";
 				File.WriteAllText(path, replacement);
 
-				Assert.That(SaveWriter.TryWrite(record, original, out _, allowOverwrite: true), Is.False);
+				Assert.That(SaveWriter.TryWrite(record, original, out _, expectedCurrent: replacement), Is.False);
 				Assert.That(SaveWriter.TryDelete(record, out _), Is.False);
 				Assert.That(File.ReadAllText(path), Is.EqualTo(replacement));
 			}
@@ -225,7 +228,7 @@ namespace DTech.DataPersistence.Editor.Tests
 				File.WriteAllText(path, changed);
 				Assert.That(SaveWriter.TryWrite(record, raw, out _), Is.False);
 				Assert.That(File.ReadAllText(path), Is.EqualTo(changed));
-				Assert.That(SaveWriter.TryWrite(record, raw, out _, allowOverwrite: true), Is.True);
+				Assert.That(SaveWriter.TryWrite(record, raw, out _, expectedCurrent: changed), Is.True);
 				Assert.That(File.ReadAllText(path), Is.EqualTo(raw));
 			}
 			finally
@@ -249,7 +252,7 @@ namespace DTech.DataPersistence.Editor.Tests
 				SaveEnvelopeParser.Apply(record);
 				string replacement = otherKnownProvider ? PrefixedSerializer.Encode(raw) : "unknown";
 				PlayerPrefs.SetString(key, replacement);
-				Assert.That(SaveWriter.TryWrite(record, raw, out _, allowOverwrite: true), Is.False);
+				Assert.That(SaveWriter.TryWrite(record, raw, out _, expectedCurrent: replacement), Is.False);
 				Assert.That(SaveWriter.TryDelete(record, out _), Is.False);
 				Assert.That(PlayerPrefs.GetString(key), Is.EqualTo(replacement));
 			}
@@ -258,6 +261,257 @@ namespace DTech.DataPersistence.Editor.Tests
 				PlayerPrefs.DeleteKey(key);
 				PlayerPrefs.Save();
 			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Writer_DeleteRejectsChangedValidEnvelope(bool playerPrefs)
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = Path.GetTempFileName();
+			string key = "DataPersistence.Tests." + Guid.NewGuid().ToString("N");
+			try
+			{
+				SaveRecord record = Record(original, path);
+				if (playerPrefs)
+				{
+					record.Source = SaveSource.PlayerPrefs;
+					record.Key = key;
+					PlayerPrefs.SetString(key, newer);
+				}
+				else
+				{
+					File.WriteAllText(path, newer);
+				}
+				SaveEnvelopeParser.Apply(record);
+
+				Assert.That(SaveWriter.TryDelete(record, out string error), Is.False);
+				Assert.That(error, Does.Contain("changed"));
+				Assert.That(playerPrefs ? PlayerPrefs.GetString(key) : File.ReadAllText(path), Is.EqualTo(newer));
+			}
+			finally
+			{
+				File.Delete(path);
+				PlayerPrefs.DeleteKey(key);
+				PlayerPrefs.Save();
+			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Writer_FailedPublishPreservesOriginalAndConcurrentReplacement(bool recreate)
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":3}";
+			string path = Path.GetTempFileName();
+			string recovery = null;
+			try
+			{
+				File.WriteAllText(path, original);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				if (recreate)
+				{
+					File.Delete(path);
+				}
+
+				Assert.That(SaveWriter.TryWriteFile(record, edited, recreate, original, out string error,
+					onStaged: _ =>
+					{
+						if (recreate)
+						{
+							File.WriteAllText(path, newer);
+						}
+					},
+					onQuarantined: moved =>
+					{
+						recovery = moved;
+						File.WriteAllText(path, newer);
+					}), Is.False);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(newer));
+				if (!recreate)
+				{
+					Assert.That(File.ReadAllText(recovery), Is.EqualTo(original));
+					Assert.That(error, Does.Contain(recovery));
+				}
+			}
+			finally
+			{
+				File.Delete(path);
+				if (recovery != null)
+				{
+					File.Delete(recovery);
+				}
+			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Writer_FailureBeforeOrDuringPublishKeepsOriginal(bool failBeforeMove)
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = Path.GetTempFileName();
+			string staged = null;
+			string recovery = null;
+			try
+			{
+				File.WriteAllText(path, original);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				Assert.That(SaveWriter.TryWriteFile(record, edited, false, original, out _, onStaged: pending =>
+				{
+					staged = pending;
+					if (failBeforeMove)
+					{
+						throw new IOException("Simulated write/flush failure.");
+					}
+				}, onQuarantined: moved =>
+				{
+					recovery = moved;
+					File.Delete(staged);
+				}), Is.False);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(original));
+				Assert.That(File.Exists(staged), Is.False);
+				if (recovery != null)
+				{
+					Assert.That(File.Exists(recovery), Is.False);
+				}
+			}
+			finally
+			{
+				File.Delete(path);
+				if (staged != null) File.Delete(staged);
+				if (recovery != null) File.Delete(recovery);
+			}
+		}
+
+		[Test]
+		public void Writer_ConfirmedOverwriteDoesNotAcceptLaterSnapshot()
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string confirmed = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":3}";
+			string path = Path.GetTempFileName();
+			try
+			{
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				File.WriteAllText(path, confirmed);
+				Assert.That(SaveWriter.TryReadCurrent(record, out string snapshot, out string error), Is.True, error);
+				File.WriteAllText(path, newer);
+				Assert.That(SaveWriter.TryWrite(record, original, out error, expectedCurrent: snapshot), Is.False);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(newer));
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		[Test]
+		public void WindowsPrefs_VerifiesHashSuffixAndExactValueWithoutStandaloneHive()
+		{
+			Assert.That(WindowsPlayerPrefsReader.GetLocation("Company", "Product"),
+				Is.EqualTo(@"HKCU\Software\Unity\UnityEditor\Company\Product"));
+			var values = new Dictionary<string, string>();
+			var unverified = new HashSet<string>();
+			byte[] equal = Encoding.UTF8.GetBytes("expected\0");
+			byte[] different = Encoding.UTF8.GetBytes("standalone\0");
+			WindowsPlayerPrefsReader.AddValue("hero_h123", equal, values, unverified, _ => "expected");
+			Assert.That(values["hero"], Is.EqualTo("expected"));
+			Assert.That(unverified.Contains("hero"), Is.False);
+			WindowsPlayerPrefsReader.AddValue("other_h99", different, values, unverified, _ => "expected");
+			Assert.That(unverified.Contains("other"), Is.True);
+			WindowsPlayerPrefsReader.AddValue("hero_h124", equal, values, unverified, _ => "expected");
+			Assert.That(unverified.Contains("hero"), Is.True);
+			WindowsPlayerPrefsReader.AddValue("literal_hsuffix", equal, values, unverified, _ => "expected");
+			Assert.That(values.ContainsKey("literal_hsuffix"), Is.True);
+		}
+
+		[Test]
+		public void WindowsPrefs_EnumeratesOnlyEditorRegistryHive()
+		{
+			if (Application.platform != RuntimePlatform.WindowsEditor)
+			{
+				Assert.Ignore("The real Windows registry is available only on the Windows editor.");
+			}
+
+			string company = "DataPersistence.Tests." + Guid.NewGuid().ToString("N");
+			const string product = "Fixture";
+			string playerKey = $@"Software\{company}\{product}";
+			string editorKey = $@"Software\Unity\UnityEditor\{company}\{product}";
+			using RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default);
+			try
+			{
+				using (RegistryKey standalone = root.CreateSubKey(playerKey))
+				{
+					standalone.SetValue("hero_h123", Encoding.UTF8.GetBytes("standalone\0"), RegistryValueKind.Binary);
+				}
+
+				var values = new Dictionary<string, string>();
+				var unverified = new HashSet<string>();
+				Assert.That(WindowsPlayerPrefsReader.TryRead(company, product, values, unverified, out string error),
+					Is.True, error);
+				Assert.That(values, Is.Empty);
+
+				using (RegistryKey editor = root.CreateSubKey(editorKey))
+				{
+					editor.SetValue("hero_h123", Encoding.UTF8.GetBytes("editor\0"), RegistryValueKind.Binary);
+				}
+
+				Assert.That(WindowsPlayerPrefsReader.TryRead(company, product, values, unverified, out error),
+					Is.True, error);
+				Assert.That(values["hero"], Is.EqualTo("editor"));
+				Assert.That(unverified.Contains("hero"), Is.True);
+			}
+			finally
+			{
+				root.DeleteSubKeyTree($@"Software\{company}", false);
+				root.DeleteSubKeyTree($@"Software\Unity\UnityEditor\{company}", false);
+			}
+		}
+
+		[Test]
+		public void ProcessRunner_DrainsBothPipesAndTimesOut()
+		{
+			if (Application.platform == RuntimePlatform.WindowsEditor)
+			{
+				Assert.Ignore("This process fixture uses the POSIX shell.");
+			}
+
+			string flood = ProcessRunner.Quote("i=0; while [ $i -lt 10000 ]; do echo stderr-line >&2; i=$((i+1)); done; echo done");
+			Assert.That(ProcessRunner.TryRun("/bin/sh", "-c " + flood, out string output, out string error),
+				Is.True, error);
+			Assert.That(output.Trim(), Is.EqualTo("done"));
+
+			var timer = Stopwatch.StartNew();
+			string wait = ProcessRunner.Quote("exec /bin/sleep 10");
+			Assert.That(ProcessRunner.TryRun("/bin/sh", "-c " + wait, out _, out error, 200), Is.False);
+			Assert.That(error, Does.Contain("timed out"));
+			Assert.That(timer.ElapsedMilliseconds, Is.LessThan(3000));
+		}
+
+		[TestCase("{bad")]
+		[TestCase("{\"x\":")]
+		[TestCase("{\"x\":1,}")]
+		[TestCase("{\"x\":01}")]
+		[TestCase("{\"x\":1e}")]
+		[TestCase("{\"x\":NaN}")]
+		[TestCase("{\"x\":\"\\q\"}")]
+		[TestCase("{}junk")]
+		[TestCase("not json")]
+		public void BuiltinValue_RejectsMalformedPayload(string input)
+		{
+			SaveRecord record = Record("{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}");
+			SaveEnvelopeParser.Apply(record);
+			Assert.That(SaveEnvelopeParser.TryBuild(record, input, false, Password, out string content, out string error),
+				Is.False);
+			Assert.That(content, Is.Null);
+			Assert.That(error, Does.Contain("valid JSON"));
+			Assert.That(SaveJsonPresentation.Format(input, true), Is.EqualTo(input));
 		}
 
 		[Test]

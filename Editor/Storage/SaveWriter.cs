@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -11,43 +13,46 @@ namespace DTech.DataPersistence.Editor
 		private const string LogPrefix = "[DataPersistence]";
 		private static readonly UTF8Encoding _strictUtf8 = new UTF8Encoding(true, true);
 
-		public static bool Exists(SaveRecord record)
+		// Read the exact version that the user will be asked to overwrite.
+		public static bool TryReadCurrent(SaveRecord record, out string raw, out string error)
 		{
-			if (record == null)
-			{
-				return false;
-			}
-
-			return record.Source == SaveSource.File
-				? File.Exists(record.WritePath)
-				: PlayerPrefs.HasKey(record.Key);
-		}
-
-		public static bool HasChangedOnDisk(SaveRecord record)
-		{
-			if (record == null)
-			{
-				return false;
-			}
-
+			raw = null;
+			error = null;
 			try
 			{
 				if (record.Source == SaveSource.File)
 				{
-					using var stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-					return !string.Equals(ReadFile(stream), record.RawContent, StringComparison.Ordinal);
+					using var stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+					raw = ReadFile(stream);
 				}
-
-				return !PlayerPrefs.HasKey(record.Key) ||
-					!string.Equals(PlayerPrefs.GetString(record.Key, null), record.RawContent, StringComparison.Ordinal);
+				else if (PlayerPrefs.HasKey(record.Key))
+				{
+					raw = PlayerPrefs.GetString(record.Key, null);
+					if (raw == null)
+					{
+						error = "The current PlayerPrefs key is not a string. Refresh the inspector.";
+						return false;
+					}
+				}
 			}
-			catch (Exception)
+			catch (FileNotFoundException)
 			{
-				return true;
+				// A missing save is a valid snapshot; recreation requires confirmation.
 			}
+			catch (DirectoryNotFoundException)
+			{
+				// Same as a missing file.
+			}
+			catch (Exception exception)
+			{
+				error = exception.Message;
+				return false;
+			}
+
+			return true;
 		}
 
-		public static bool TryWrite(SaveRecord record, string content, out string error, bool allowRecreate = false, bool allowOverwrite = false)
+		public static bool TryWrite(SaveRecord record, string content, out string error, bool allowRecreate = false, string expectedCurrent = null)
 		{
 			if (record == null)
 			{
@@ -82,7 +87,7 @@ namespace DTech.DataPersistence.Editor
 			{
 				if (record.Source == SaveSource.File)
 				{
-					if (!TryWriteFile(record, content, allowRecreate, allowOverwrite, out error))
+					if (!TryWriteFile(record, content, allowRecreate, expectedCurrent ?? record.RawContent, out error))
 					{
 						return false;
 					}
@@ -95,7 +100,13 @@ namespace DTech.DataPersistence.Editor
 					bool exists = PlayerPrefs.HasKey(record.Key);
 					if (exists)
 					{
-						if (!ValidateCurrent(record, PlayerPrefs.GetString(record.Key, null), out error, allowOverwrite))
+						if (allowRecreate)
+						{
+							error = "A save was created since confirmation. Refresh the inspector.";
+							return false;
+						}
+
+						if (!ValidateCurrent(record, PlayerPrefs.GetString(record.Key, null), expectedCurrent ?? record.RawContent, out error))
 						{
 							return false;
 						}
@@ -148,7 +159,7 @@ namespace DTech.DataPersistence.Editor
 				}
 				else if (PlayerPrefs.HasKey(record.Key))
 				{
-					if (!ValidateCurrent(record, PlayerPrefs.GetString(record.Key, null), out error))
+					if (!ValidateCurrent(record, PlayerPrefs.GetString(record.Key, null), record.RawContent, out error))
 					{
 						return false;
 					}
@@ -182,7 +193,7 @@ namespace DTech.DataPersistence.Editor
 			{
 				// Move first, then verify the actual object being deleted rather than a path
 				// that the running game could have replaced in the meantime.
-				File.Move(source, quarantine);
+				MoveWithoutOverwrite(source, quarantine);
 			}
 			catch (FileNotFoundException)
 			{
@@ -203,13 +214,9 @@ namespace DTech.DataPersistence.Editor
 			try
 			{
 				onQuarantined?.Invoke(quarantine);
-				bool canDelete;
-				using (var stream = new FileStream(quarantine, FileMode.Open, FileAccess.Read, FileShare.Read))
-				{
-					canDelete = ValidateCurrent(record, ReadFile(stream), out error);
-				}
-
-				if (canDelete)
+				using var stream = new FileStream(quarantine, FileMode.Open, FileAccess.Read,
+					FileShare.Read | FileShare.Delete);
+				if (ValidateCurrent(record, ReadFile(stream), record.RawContent, out error))
 				{
 					File.Delete(quarantine);
 					error = null;
@@ -221,76 +228,152 @@ namespace DTech.DataPersistence.Editor
 				error = exception.Message;
 			}
 
-			// Never overwrite a newly created save when restoring the original.
+			RestoreWithoutOverwrite(quarantine, source, ref error);
+			return false;
+		}
+
+		internal static bool TryWriteFile(SaveRecord record, string content, bool allowRecreate, string expectedCurrent,
+			out string error, Action<string> onStaged = null, Action<string> onQuarantined = null)
+		{
+			string source = Path.GetFullPath(record.WritePath);
+			string directory = Path.GetDirectoryName(source);
+			string staged = Path.Combine(directory, $".{Guid.NewGuid():N}.dps-write");
+			string quarantine = Path.Combine(directory, $".{Guid.NewGuid():N}.dps-recovery");
+			bool movedOriginal = false;
+			bool ownsStaged = false;
+			bool published = false;
+			error = null;
+
 			try
 			{
-				File.Move(quarantine, source);
+				if (allowRecreate)
+				{
+					Directory.CreateDirectory(directory);
+				}
+
+				// Complete the entire write before touching the original. Flush failures cannot damage it.
+				byte[] bytes = _strictUtf8.GetBytes(content);
+				using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+				{
+					ownsStaged = true;
+					stream.Write(bytes, 0, bytes.Length);
+					stream.Flush(true);
+				}
+
+				onStaged?.Invoke(staged);
+				// Retain the read handle through publication to exclude cooperating writers.
+				using var original = allowRecreate ? null :
+					new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+				if (original != null)
+				{
+					if (!ValidateCurrent(record, ReadFile(original), expectedCurrent, out error))
+					{
+						return false;
+					}
+
+					// Move the actual file that would be overwritten, not a previously checked path.
+					MoveWithoutOverwrite(source, quarantine);
+					movedOriginal = true;
+					onQuarantined?.Invoke(quarantine);
+				}
+
+				using var verified = movedOriginal ?
+					new FileStream(quarantine, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete) : null;
+				if (verified != null && !ValidateCurrent(record, ReadFile(verified), expectedCurrent, out error))
+				{
+					return false;
+				}
+
+				// A concurrent recreation must never be replaced, even if an overwrite was confirmed.
+				MoveWithoutOverwrite(staged, source);
+				published = true;
+				if (movedOriginal)
+				{
+					DeleteTemporary(quarantine);
+				}
+
+				return true;
+			}
+			catch (Exception exception)
+			{
+				error = exception.Message;
+				return false;
+			}
+			finally
+			{
+				if (movedOriginal && !published)
+				{
+					RestoreWithoutOverwrite(quarantine, source, ref error);
+				}
+
+				if (ownsStaged && !published)
+				{
+					DeleteTemporary(staged);
+				}
+			}
+		}
+
+		private static void RestoreWithoutOverwrite(string quarantine, string source, ref string error)
+		{
+			try
+			{
+				MoveWithoutOverwrite(quarantine, source);
 			}
 			catch (Exception)
 			{
 				error += $" Could not restore without overwriting the current save. Check the preserved file at: {quarantine}";
 			}
-
-			return false;
 		}
 
-		private static bool TryWriteFile(SaveRecord record, string content, bool allowRecreate, bool allowOverwrite, out string error)
+		private static void DeleteTemporary(string path)
 		{
-			byte[] bytes = _strictUtf8.GetBytes(content);
-			FileStream stream = null;
-			bool existing = false;
 			try
 			{
-				try
-				{
-					stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
-					existing = true;
-				}
-				catch (FileNotFoundException)
-				{
-					// Recreate only after the explicit UI confirmation.
-				}
-				catch (DirectoryNotFoundException)
-				{
-				}
-
-				if (existing)
-				{
-					if (!ValidateCurrent(record, ReadFile(stream), out error, allowOverwrite))
-					{
-						return false;
-					}
-				}
-				else
-				{
-					if (!allowRecreate)
-					{
-						error = "The save no longer exists. Confirm recreation before writing.";
-						return false;
-					}
-
-					string directory = Path.GetDirectoryName(record.WritePath);
-					if (!string.IsNullOrEmpty(directory))
-					{
-						Directory.CreateDirectory(directory);
-					}
-
-					// CreateNew refuses to overwrite a save created since the confirmation.
-					stream = new FileStream(record.WritePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-				}
-
-				// Check the current format and write through the same open file handle.
-				stream.Position = 0;
-				stream.Write(bytes, 0, bytes.Length);
-				stream.SetLength(bytes.Length);
-				error = null;
-				return true;
+				File.Delete(path);
 			}
-			finally
+			catch (Exception exception)
 			{
-				stream?.Dispose();
+				Debug.LogWarning($"{LogPrefix} Could not clean temporary file {path}: {exception.Message}");
 			}
 		}
+
+		// Mono's File.Move implementation on Unix is not a compare-and-swap operation.
+		// Require the filesystem's atomic no-replace rename; fail safely if unsupported.
+		private static void MoveWithoutOverwrite(string source, string destination)
+		{
+			if (Application.platform == RuntimePlatform.WindowsEditor)
+			{
+				File.Move(source, destination);
+				return;
+			}
+
+			const int atCurrentDirectory = -100;
+			const uint renameExclusiveMac = 0x00000004;
+			const uint renameNoReplaceLinux = 1;
+			int result = Application.platform == RuntimePlatform.OSXEditor
+				? RenameMac(source, destination, renameExclusiveMac)
+				: RenameLinux(atCurrentDirectory, source, atCurrentDirectory, destination, renameNoReplaceLinux);
+			if (result == 0)
+			{
+				return;
+			}
+
+			int code = Marshal.GetLastWin32Error();
+			const int noSuchFile = 2;
+			if (code == noSuchFile)
+			{
+				throw new FileNotFoundException("The save no longer exists. Refresh the inspector.", source);
+			}
+
+			throw new IOException($"Could not safely move the save without replacing an existing file: {new Win32Exception(code).Message}");
+		}
+
+		[DllImport("libc", EntryPoint = "renamex_np", SetLastError = true)]
+		private static extern int RenameMac(string source, string destination, uint flags);
+
+		[DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
+		private static extern int RenameLinux(int sourceDirectory, string source, int destinationDirectory,
+			string destination, uint flags);
 
 		private static string ReadFile(FileStream stream)
 		{
@@ -304,7 +387,7 @@ namespace DTech.DataPersistence.Editor
 			return reader.ReadToEnd();
 		}
 
-		private static bool ValidateCurrent(SaveRecord record, string raw, out string error, bool allowOverwrite = true)
+		private static bool ValidateCurrent(SaveRecord record, string raw, string expectedCurrent, out string error)
 		{
 			var context = new SaveInspectorContext(record.Source, record.Key, record.Location, raw);
 			if (!SaveInspectorProviders.TryResolve(context, out SaveInspectorProvider provider, out _) ||
@@ -315,9 +398,9 @@ namespace DTech.DataPersistence.Editor
 				return false;
 			}
 
-			if (!allowOverwrite && !string.Equals(raw, record.RawContent, StringComparison.Ordinal))
+			if (!string.Equals(raw, expectedCurrent, StringComparison.Ordinal))
 			{
-				error = "The save changed since it was loaded. Confirm overwrite before writing.";
+				error = "The save changed since it was loaded or confirmed. Refresh the inspector before proceeding.";
 				return false;
 			}
 

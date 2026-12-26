@@ -173,11 +173,11 @@ ISaveService service = new SaveService(new Base64Serializer(), crypto, storage);
 Open it from `Window > DTech > Data Persistence > Saves`.
 
 - **File saves** are discovered by scanning `Application.persistentDataPath`. The key is the relative file name without its extension. The `Types` menu controls file extensions; `All Files` removes the filter.
-- **PlayerPrefs** string values are enumerated on macOS and Windows editors. Only file saves are listed on Linux editors.
+- **PlayerPrefs** string values are enumerated on macOS and Windows editors. On Windows only the current editor hive is enumerated; standalone player data is not edited. Only file saves are listed on Linux editors.
 - The built-in provider recognizes the standard `UnityJsonSerializer` envelope with the `Value`, `IsCrypted` and `LastWriteTime` fields.
-- **Value** shows the payload through its matching inspector provider. Standard JSON objects and arrays are formatted for readability without modifying storage on view; edited JSON is compacted without changing tokens. Encrypted saves use the provider's cryptographer and toolbar password.
-- **Raw** shows the stored text. For known editable formats, raw edits must still match the same provider and deserialize as a valid envelope.
-- Before writing or deleting, the inspector verifies that the current stored save still uses the same provider. Replacing a save with another format requires refreshing the inspector; an overwrite confirmation cannot bypass this check. File deletion first moves the target to a unique sibling path; if the moved file fails validation it is restored, or preserved at a reported backup path if the original name is already occupied. If unsaved edits cannot be restored after a reload, they can be copied instead.
+- **Value** shows the payload through its matching inspector provider. Standard JSON objects and arrays are formatted for readability without modifying storage on view; edited JSON must be syntactically valid and is compacted without changing tokens. Encrypted saves use the provider's cryptographer and toolbar password.
+- **Raw** shows the stored text. For known editable formats, raw edits must still match the same provider and deserialize as a valid envelope. Raw is an expert mode: payload contents are not validated.
+- Before writing or deleting, the inspector verifies the current provider and the exact inspected (or explicitly confirmed overwrite) version. Changed saves must be refreshed before deletion; an overwrite confirmation cannot bypass format or subsequent change checks. File writes prepare and flush a temporary sibling before moving the original to a recovery path; the new file is published without replacing any concurrently recreated save. On failures the original is restored or retained at the reported path if the original name is occupied. Deletion similarly verifies the quarantined file before removing it. If unsaved edits cannot be restored after a reload, they can be copied instead.
 - Unknown formats are shown as **read-only Raw** with a message explaining how to add a `SaveInspectorProvider`. Binary or oversized files cannot be loaded by the text scanner. Custom storage outside the supported files and PlayerPrefs is not scanned automatically.
 
 ### Custom Save Inspector Providers
@@ -230,7 +230,7 @@ so the correct payload conversion and cryptography are used.
 
 > The toolbar password is cached in `EditorPrefs` in plain text; use only development credentials.
 
-> Edits are written directly to disk or PlayerPrefs, with no backup or undo. Use
+> Successful edits have no undo or automatic backup. File writes require filesystem support for atomic no-replace moves. Pause the game or stop external writers when editing live saves; the inspector cannot coordinate arbitrary external file handles. Use
 > the same encryption settings as the game. Save Explorer cannot infer a
 > custom format or cryptographer from arbitrary stored text.
 

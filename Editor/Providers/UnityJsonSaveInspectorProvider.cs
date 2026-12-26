@@ -21,6 +21,11 @@ namespace DTech.DataPersistence.Editor
 
 		public override string ParsePayload(SaveInspectorContext context, string displayValue)
 		{
+			if (!SaveJsonPresentation.IsValidJson(displayValue))
+			{
+				throw new FormatException("Value must contain a valid JSON object or array.");
+			}
+
 			return SaveJsonPresentation.Format(displayValue, false);
 		}
 

@@ -115,6 +115,11 @@ namespace DTech.DataPersistence.Editor
 					LastWriteTime = DateTime.Now.Ticks,
 				});
 			}
+			catch (FormatException) when (record.Provider is UnityJsonSaveInspectorProvider)
+			{
+				error = "Value must contain valid JSON (object or array) within the supported size and depth.";
+				return false;
+			}
 			catch (Exception)
 			{
 				error = "The provider could not encode the edited payload. Check the value, password and provider implementation.";

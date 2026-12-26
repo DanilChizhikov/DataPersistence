@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Text;
+using System.Threading.Tasks;
 
 namespace DTech.DataPersistence.Editor
 {
@@ -8,7 +9,8 @@ namespace DTech.DataPersistence.Editor
 	{
 		private const int TimeoutMilliseconds = 5000;
 
-		public static bool TryRun(string fileName, string arguments, out string standardOutput, out string error)
+		public static bool TryRun(string fileName, string arguments, out string standardOutput, out string error,
+			int timeoutMilliseconds = TimeoutMilliseconds)
 		{
 			standardOutput = string.Empty;
 
@@ -25,6 +27,7 @@ namespace DTech.DataPersistence.Editor
 
 			try
 			{
+				var timer = Stopwatch.StartNew();
 				using var process = Process.Start(startInfo);
 				if (process == null)
 				{
@@ -32,15 +35,21 @@ namespace DTech.DataPersistence.Editor
 					return false;
 				}
 				
-				standardOutput = process.StandardOutput.ReadToEnd();
-				string standardError = process.StandardError.ReadToEnd();
-
-				if (!process.WaitForExit(TimeoutMilliseconds))
+				// Drain both pipes simultaneously, even if the child writes only to stderr.
+				Task<string> output = process.StandardOutput.ReadToEndAsync();
+				Task<string> errors = process.StandardError.ReadToEndAsync();
+				if (!process.WaitForExit(Remaining(timer, timeoutMilliseconds)) ||
+					!Task.WaitAll(new Task[] { output, errors }, Remaining(timer, timeoutMilliseconds)))
 				{
 					TryKill(process);
-					error = $"{fileName} timed out after {TimeoutMilliseconds} ms.";
+					ObserveFault(output);
+					ObserveFault(errors);
+					error = $"{fileName} timed out after {timeoutMilliseconds} ms.";
 					return false;
 				}
+
+				standardOutput = output.Result;
+				string standardError = errors.Result;
 
 				if (process.ExitCode != 0)
 				{
@@ -70,6 +79,17 @@ namespace DTech.DataPersistence.Editor
 
 			string escaped = value.Replace("\\", "\\\\").Replace("\"", "\\\"");
 			return $"\"{escaped}\"";
+		}
+
+		private static int Remaining(Stopwatch timer, int timeoutMilliseconds)
+		{
+			return (int)Math.Max(0L, timeoutMilliseconds - timer.ElapsedMilliseconds);
+		}
+
+		private static void ObserveFault(Task task)
+		{
+			// Closing a timed-out process may fault its pending readers after we have returned.
+			_ = task.ContinueWith(faulted => { _ = faulted.Exception; }, default, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 		}
 
 		private static void TryKill(Process process)

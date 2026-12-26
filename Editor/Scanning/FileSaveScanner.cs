@@ -38,7 +38,7 @@ namespace DTech.DataPersistence.Editor
 			for (int i = 0; i < files.Count; i++)
 			{
 				string path = files[i];
-				if (IsInNoiseDirectory(root, path))
+				if (IsRecoveryArtifact(path) || IsInNoiseDirectory(root, path))
 				{
 					continue;
 				}
@@ -70,6 +70,20 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			return files;
+		}
+
+		private static bool IsRecoveryArtifact(string path)
+		{
+			string name = Path.GetFileName(path);
+			int separator = name.IndexOf('.', 1);
+			if (!name.StartsWith(".", StringComparison.Ordinal) || separator != 33 ||
+				!Guid.TryParseExact(name.Substring(1, 32), "N", out _))
+			{
+				return false;
+			}
+
+			string extension = name.Substring(separator);
+			return extension == ".dps-write" || extension == ".dps-recovery" || extension == ".dps-delete";
 		}
 
 		private static bool IsInNoiseDirectory(string root, string path)
