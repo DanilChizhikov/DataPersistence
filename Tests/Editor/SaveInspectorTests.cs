@@ -131,6 +131,83 @@ namespace DTech.DataPersistence.Editor.Tests
 		}
 
 		[Test]
+		public void Writer_DeleteOnlyRemovesVerifiedQuarantinedFile()
+		{
+			string path = Path.GetTempFileName();
+			string quarantine = null;
+			try
+			{
+				const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+				const string replacement = "new save created after the move";
+				File.WriteAllText(path, original);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+
+				Assert.That(SaveWriter.TryDeleteFile(record, out string error, moved =>
+				{
+					quarantine = moved;
+					File.WriteAllText(path, replacement);
+				}), Is.True, error);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(replacement));
+				Assert.That(File.Exists(quarantine), Is.False);
+			}
+			finally
+			{
+				File.Delete(path);
+				if (quarantine != null)
+				{
+					File.Delete(quarantine);
+				}
+			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Writer_RestoresUnverifiedQuarantineWithoutOverwritingReplacement(bool restoreConflict)
+		{
+			string path = Path.GetTempFileName();
+			string quarantine = null;
+			try
+			{
+				const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+				const string unknown = "unknown format replaces the scanned save";
+				const string replacement = "new save created while the unknown format was quarantined";
+				File.WriteAllText(path, original);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				File.WriteAllText(path, unknown);
+
+				Assert.That(SaveWriter.TryDeleteFile(record, out string error, moved =>
+				{
+					quarantine = moved;
+					if (restoreConflict)
+					{
+						File.WriteAllText(path, replacement);
+					}
+				}), Is.False);
+
+				Assert.That(File.ReadAllText(path), Is.EqualTo(restoreConflict ? replacement : unknown));
+				if (restoreConflict)
+				{
+					Assert.That(File.ReadAllText(quarantine), Is.EqualTo(unknown));
+					Assert.That(error, Does.Contain(quarantine));
+				}
+				else
+				{
+					Assert.That(File.Exists(quarantine), Is.False);
+				}
+			}
+			finally
+			{
+				File.Delete(path);
+				if (quarantine != null)
+				{
+					File.Delete(quarantine);
+				}
+			}
+		}
+
+		[Test]
 		public void Writer_RequiresExplicitRecreationAndOverwrite()
 		{
 			string path = Path.GetTempFileName();

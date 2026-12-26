@@ -144,26 +144,7 @@ namespace DTech.DataPersistence.Editor
 			{
 				if (record.Source == SaveSource.File)
 				{
-					try
-					{
-						using var stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-						if (!ValidateCurrent(record, ReadFile(stream), out error))
-						{
-							return false;
-						}
-					}
-					catch (FileNotFoundException)
-					{
-						error = null;
-						return true;
-					}
-					catch (DirectoryNotFoundException)
-					{
-						error = null;
-						return true;
-					}
-
-					File.Delete(record.WritePath);
+					return TryDeleteFile(record, out error);
 				}
 				else if (PlayerPrefs.HasKey(record.Key))
 				{
@@ -184,6 +165,73 @@ namespace DTech.DataPersistence.Editor
 
 			error = null;
 			return true;
+		}
+
+		internal static bool TryDeleteFile(SaveRecord record, out string error, Action<string> onQuarantined = null)
+		{
+			if (record == null || record.Source != SaveSource.File || !record.CanEdit)
+			{
+				error = "This file save is read-only.";
+				return false;
+			}
+
+			string source = Path.GetFullPath(record.WritePath);
+			string quarantine = Path.Combine(Path.GetDirectoryName(source), $".{Guid.NewGuid():N}.dps-delete");
+
+			try
+			{
+				// Move first, then verify the actual object being deleted rather than a path
+				// that the running game could have replaced in the meantime.
+				File.Move(source, quarantine);
+			}
+			catch (FileNotFoundException)
+			{
+				error = null;
+				return true;
+			}
+			catch (DirectoryNotFoundException)
+			{
+				error = null;
+				return true;
+			}
+			catch (Exception exception)
+			{
+				error = exception.Message;
+				return false;
+			}
+
+			try
+			{
+				onQuarantined?.Invoke(quarantine);
+				bool canDelete;
+				using (var stream = new FileStream(quarantine, FileMode.Open, FileAccess.Read, FileShare.Read))
+				{
+					canDelete = ValidateCurrent(record, ReadFile(stream), out error);
+				}
+
+				if (canDelete)
+				{
+					File.Delete(quarantine);
+					error = null;
+					return true;
+				}
+			}
+			catch (Exception exception)
+			{
+				error = exception.Message;
+			}
+
+			// Never overwrite a newly created save when restoring the original.
+			try
+			{
+				File.Move(quarantine, source);
+			}
+			catch (Exception)
+			{
+				error += $" Could not restore without overwriting the current save. Check the preserved file at: {quarantine}";
+			}
+
+			return false;
 		}
 
 		private static bool TryWriteFile(SaveRecord record, string content, bool allowRecreate, bool allowOverwrite, out string error)
