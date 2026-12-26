@@ -279,6 +279,56 @@ namespace DTech.DataPersistence.Editor.Tests
 		}
 
 		[Test]
+		public void BuiltinValue_FormatsJsonWithoutChangingTokensOrMarkingDirty()
+		{
+			const string payload = "{\"Name\":\"a, {b} \\\"quote\\\"\",\"Data\":[1.0e-02,{},[]]}";
+			string pretty = SaveJsonPresentation.Format(payload, true);
+			Assert.That(pretty, Does.Contain("\n  \"Name\": "));
+			Assert.That(SaveJsonPresentation.Format(pretty, false), Is.EqualTo(payload));
+			Assert.That(SaveJsonPresentation.Format("not json", true), Is.EqualTo("not json"));
+			Assert.That(SaveJsonPresentation.Format("{bad", true), Is.EqualTo("{bad"));
+
+			VisualElement root = CreateRoot();
+			var panel = new SaveDetailPanel(root);
+			string raw = new UnityJsonSerializer().Serialize(new PresentationEnvelope
+			{
+				Value = payload, IsCrypted = false, LastWriteTime = 1
+			});
+			SaveRecord record = Record(raw);
+			SaveEnvelopeParser.Apply(record);
+			panel.SetRecord(record);
+
+			Assert.That(panel.CurrentBuffer, Is.EqualTo(pretty));
+			Assert.That(panel.IsDirty, Is.False);
+			Assert.That(record.RawContent, Is.EqualTo(raw));
+		}
+
+		[Serializable]
+		private sealed class PresentationEnvelope
+		{
+			public string Value;
+			public bool IsCrypted;
+			public long LastWriteTime;
+		}
+
+		[Test]
+		public void Window_BuildLayoutLoadsStylesAndHasFullHeightStructure()
+		{
+			var root = new VisualElement();
+			Assert.That(SaveExplorerWindow.BuildLayout(root), Is.True);
+			VisualElement layout = root.Q("root");
+			Assert.That(layout.styleSheets.count, Is.GreaterThan(0));
+			Assert.That(layout.style.flexGrow.value, Is.EqualTo(1f));
+			Assert.That(layout.Q("content").style.flexGrow.value, Is.EqualTo(1f));
+			Assert.That(layout.Q("splitter").style.flexGrow.value, Is.EqualTo(1f));
+			Assert.That(layout.Q("password-field").style.minWidth.value.value, Is.GreaterThanOrEqualTo(130f));
+			Assert.That(layout.Q("detail-actions"), Is.Not.Null);
+			Assert.That(layout.Q("list-count"), Is.Not.Null);
+			Assert.That(SaveExplorerWindow.BuildLayout(root), Is.True);
+			Assert.That(root.childCount, Is.EqualTo(1));
+		}
+
+		[Test]
 		public void DetailPanel_UnknownSaveIsReadOnlyAndExplainsProviderRequirement()
 		{
 			VisualElement root = CreateRoot();
@@ -309,9 +359,9 @@ namespace DTech.DataPersistence.Editor.Tests
 
 		private static VisualElement CreateRoot()
 		{
-			VisualTreeAsset asset = Resources.Load<VisualTreeAsset>("SaveExplorerWindow");
-			Assert.That(asset, Is.Not.Null);
-			return asset.CloneTree();
+			var root = new VisualElement();
+			Assert.That(SaveExplorerWindow.BuildLayout(root), Is.True);
+			return root;
 		}
 
 		private static SaveRecord Record(string raw, string path = "a.save")

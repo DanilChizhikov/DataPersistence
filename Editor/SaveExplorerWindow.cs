@@ -11,8 +11,8 @@ namespace DTech.DataPersistence.Editor
 	{
 		private const string Title = "Save Explorer";
 		private const string MenuPath = "Window/DTech/Data Persistence/Saves";
-		private const string UxmlName = "SaveExplorerWindow";
-		private const string USSName = "SaveExplorerWindow";
+		private const string UxmlGuid = "f2f1e0799642948e7a6555006aaf078b";
+		private const string UssGuid = "4c510ff8bd781448bae000e9d03c5366";
 		private const string LogPrefix = "[DataPersistence]";
 		private const string SplitPxKey = "DataPersistence.SaveExplorer.SplitPx";
 		private const string SourceFilterKey = "DataPersistence.SaveExplorer.SourceFilter";
@@ -21,8 +21,9 @@ namespace DTech.DataPersistence.Editor
 		private const string AllExtensionsKey = "DataPersistence.SaveExplorer.AllExtensions";
 		private const string DefaultExtensions = "bin,save,json,dat";
 		
-		private const float DefaultSplitWidth = 300f;
-		private const float MinSplitWidth = 160f;
+		private const float DefaultSplitWidth = 320f;
+		private const float MinSplitWidth = 280f;
+		private const float MinDetailWidth = 330f;
 		
 		private const int SourceFilterAll = 0;
 		private const int SourceFilterFile = 1;
@@ -44,7 +45,8 @@ namespace DTech.DataPersistence.Editor
 
 		private TwoPaneSplitView _splitter;
 		private ListView _list;
-		private Label _emptyHint;
+		private VisualElement _emptyHint;
+		private Label _listCount;
 		private Label _footerLabel;
 		private Label _noticeLabel;
 		private TextField _passwordField;
@@ -65,7 +67,7 @@ namespace DTech.DataPersistence.Editor
 		{
 			SaveExplorerWindow window = GetWindow<SaveExplorerWindow>();
 			window.titleContent = new GUIContent(Title);
-			window.minSize = new Vector2(640f, 480f);
+			window.minSize = new Vector2(720f, 480f);
 			window.Show();
 		}
 
@@ -92,21 +94,17 @@ namespace DTech.DataPersistence.Editor
 
 		public void CreateGUI()
 		{
-			VisualElement root = rootVisualElement;
-
-			var tree = Resources.Load<VisualTreeAsset>(UxmlName);
-			if (tree == null)
+			if (_detailPanel != null)
 			{
-				root.Add(new Label($"Failed to load UXML at {UxmlName}"));
-				return;
+				CapturePendingState();
 			}
 
-			tree.CloneTree(root);
-
-			var styles = Resources.Load<StyleSheet>(USSName);
-			if (styles != null)
+			VisualElement root = rootVisualElement;
+			if (!BuildLayout(root))
 			{
-				root.styleSheets.Add(styles);
+				_listController = null;
+				_detailPanel = null;
+				return;
 			}
 
 			CacheElements(root);
@@ -118,11 +116,53 @@ namespace DTech.DataPersistence.Editor
 			RestorePendingState();
 		}
 
+		internal static bool BuildLayout(VisualElement root)
+		{
+			root.Clear();
+			root.style.flexGrow = 1;
+			root.style.flexDirection = FlexDirection.Column;
+			root.style.minHeight = 0;
+
+			// GUIDs resolve both an Assets installation and a UPM package. Resources with
+			// the same name cannot silently supply the wrong stylesheet.
+			var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(AssetDatabase.GUIDToAssetPath(UxmlGuid));
+			var styles = AssetDatabase.LoadAssetAtPath<StyleSheet>(AssetDatabase.GUIDToAssetPath(UssGuid));
+			if (tree == null || styles == null)
+			{
+				root.Add(new HelpBox("Save Explorer UI assets are missing. Reimport DataPersistence.", HelpBoxMessageType.Error));
+				return false;
+			}
+
+			tree.CloneTree(root);
+			VisualElement layout = root.Q<VisualElement>("root");
+			if (layout == null)
+			{
+				root.Clear();
+				root.Add(new HelpBox("Save Explorer layout is invalid. Reimport DataPersistence.", HelpBoxMessageType.Error));
+				return false;
+			}
+
+			layout.styleSheets.Add(styles);
+			layout.AddToClassList(EditorGUIUtility.isProSkin ? "dps-dark" : "dps-light");
+			// Keep the structural flex dimensions explicit even if the editor's
+			// template/container style defaults change.
+			layout.style.flexGrow = 1;
+			layout.style.minHeight = 0;
+			layout.Q("content").style.flexGrow = 1;
+			layout.Q("content").style.minHeight = 0;
+			layout.Q("splitter").style.flexGrow = 1;
+			layout.Q("splitter").style.minHeight = 0;
+			layout.Q("password-field").style.minWidth = 130;
+			layout.Q("footer").style.flexShrink = 0;
+			return true;
+		}
+
 		private void CacheElements(VisualElement root)
 		{
 			_splitter = root.Q<TwoPaneSplitView>("splitter");
 			_list = root.Q<ListView>("list");
-			_emptyHint = root.Q<Label>("empty-hint");
+			_emptyHint = root.Q<VisualElement>("empty-hint");
+			_listCount = root.Q<Label>("list-count");
 			_footerLabel = root.Q<Label>("footer-label");
 			_noticeLabel = root.Q<Label>("notice-label");
 			_passwordField = root.Q<TextField>("password-field");
@@ -297,7 +337,7 @@ namespace DTech.DataPersistence.Editor
 		private void InitSplitter()
 		{
 			float saved = EditorPrefs.GetFloat(SplitPxKey, DefaultSplitWidth);
-			_splitter.fixedPaneInitialDimension = Mathf.Max(MinSplitWidth, saved);
+			_splitter.fixedPaneInitialDimension = Mathf.Clamp(saved, MinSplitWidth, Mathf.Max(MinSplitWidth, position.width - MinDetailWidth));
 
 			VisualElement listHost = rootVisualElement.Q<VisualElement>("list-host");
 			listHost.RegisterCallback<GeometryChangedEvent>(ListGeometryChangedHandler);
@@ -362,6 +402,8 @@ namespace DTech.DataPersistence.Editor
 			_footerLabel.text =
 				$"{_listController.VisibleCount} / {_listController.TotalCount} saves  ·  {FileSaveScanner.RootPath}";
 
+			_footerLabel.tooltip = FileSaveScanner.RootPath;
+			_listCount.text = $"{_listController.VisibleCount} / {_listController.TotalCount}";
 			_footerLabel.EnableInClassList("dps-footer-dirty", _detailPanel != null && _detailPanel.IsDirty);
 		}
 

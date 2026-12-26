@@ -23,7 +23,7 @@ namespace DTech.DataPersistence.Editor
 		private static readonly Color _errorColor = new Color(0.85f, 0.40f, 0.40f);
 
 		private readonly ListView _list;
-		private readonly Label _emptyHint;
+		private readonly VisualElement _emptyHint;
 		private readonly List<SaveRecord> _all = new List<SaveRecord>();
 		private readonly List<SaveRecord> _filtered = new List<SaveRecord>();
 
@@ -42,7 +42,7 @@ namespace DTech.DataPersistence.Editor
 		public int VisibleCount => _filtered.Count;
 		public int TotalCount => _all.Count;
 
-		public SaveListController(ListView list, Label emptyHint)
+		public SaveListController(ListView list, VisualElement emptyHint)
 		{
 			_list = list;
 			_emptyHint = emptyHint;
@@ -145,7 +145,15 @@ namespace DTech.DataPersistence.Editor
 			_list.Rebuild();
 
 			bool isEmpty = _filtered.Count == 0;
+			_list.style.display = isEmpty ? DisplayStyle.None : DisplayStyle.Flex;
 			_emptyHint.style.display = isEmpty ? DisplayStyle.Flex : DisplayStyle.None;
+			if (isEmpty)
+			{
+				_emptyHint.Q<Label>("empty-title").text = _all.Count > 0 ? "No matching saves" : "No saves found";
+				_emptyHint.Q<Label>("empty-description").text = _all.Count > 0
+					? "Try a different search or source filter."
+					: "Try refreshing or including other file types.";
+			}
 
 			RestoreSelectionWithoutNotify();
 		}
@@ -192,25 +200,37 @@ namespace DTech.DataPersistence.Editor
 			stripe.AddToClassList(StripeClass);
 			row.Add(stripe);
 
-			var source = new Label();
-			source.AddToClassList(SourceClass);
-			row.Add(source);
+			var body = new VisualElement();
+			body.AddToClassList("dps-row-body");
+			row.Add(body);
+
+			var top = new VisualElement();
+			top.AddToClassList("dps-row-line");
+			body.Add(top);
 
 			var key = new Label();
 			key.AddToClassList(KeyClass);
-			row.Add(key);
+			top.Add(key);
 
 			var badge = new Label();
 			badge.AddToClassList(BadgeClass);
-			row.Add(badge);
+			top.Add(badge);
+
+			var meta = new VisualElement();
+			meta.AddToClassList("dps-row-line");
+			body.Add(meta);
+
+			var source = new Label();
+			source.AddToClassList(SourceClass);
+			meta.Add(source);
 
 			var time = new Label();
 			time.AddToClassList(TimeClass);
-			row.Add(time);
+			meta.Add(time);
 
 			var size = new Label();
 			size.AddToClassList(SizeClass);
-			row.Add(size);
+			meta.Add(size);
 
 			// Cached so BindRow never has to run a query.
 			row.userData = new RowElements
@@ -242,12 +262,16 @@ namespace DTech.DataPersistence.Editor
 
 			row.Stripe.style.backgroundColor = GetStripeColor(record);
 			row.Source.text = record.Source == SaveSource.File ? "FILE" : "PREF";
-			row.Key.text = record.Key;
-			row.Key.tooltip = record.ParseError ?? record.Location;
-			row.Badge.text = record.IsCrypted ? "ENC" : string.Empty;
+			int slash = record.Key.LastIndexOf('/');
+			string folder = slash > 0 ? record.Key.Substring(0, slash) : string.Empty;
+			row.Key.text = slash >= 0 ? record.Key.Substring(slash + 1) : record.Key;
+			row.Key.tooltip = $"{record.Key}\n{record.ParseError ?? record.Location}";
+			row.Badge.text = !record.HasEnvelope ? "RAW" : !record.CanEdit ? "RO" : record.IsCrypted ? "ENC" : string.Empty;
 
 			DateTime timestamp = record.GetLastWriteDateTime();
-			row.Time.text = timestamp == DateTime.MinValue ? "-" : timestamp.ToString(TimeFormat);
+			string time = timestamp == DateTime.MinValue ? "-" : timestamp.ToString(TimeFormat);
+			row.Time.text = string.IsNullOrEmpty(folder) ? time : folder;
+			row.Time.tooltip = string.IsNullOrEmpty(folder) ? time : $"{folder}\n{time}";
 			row.Size.text = FormatSize(record.SizeBytes);
 
 			element.EnableInClassList(SystemClass, record.IsSystemKey);

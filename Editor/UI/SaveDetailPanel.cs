@@ -1,6 +1,7 @@
 using System;
 using UnityEditor;
 using UnityEditor.UIElements;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace DTech.DataPersistence.Editor
@@ -18,8 +19,12 @@ namespace DTech.DataPersistence.Editor
 
 		private readonly Label _detailTitle;
 		private readonly Label _detailMeta;
-		private readonly Label _detailEmpty;
+		private readonly VisualElement _detailEmpty;
+		private readonly VisualElement _detailHeader;
+		private readonly VisualElement _detailActions;
+		private readonly Label _detailLocation;
 		private readonly Label _warningLabel;
+		private static Font _editorFont;
 		private readonly VisualElement _detailToolbar;
 		private readonly VisualElement _editorHost;
 		private readonly TextField _editorField;
@@ -48,7 +53,10 @@ namespace DTech.DataPersistence.Editor
 		{
 			_detailTitle = host.Q<Label>("detail-title");
 			_detailMeta = host.Q<Label>("detail-meta");
-			_detailEmpty = host.Q<Label>("detail-empty");
+			_detailEmpty = host.Q<VisualElement>("detail-empty");
+			_detailHeader = host.Q<VisualElement>("detail-header");
+			_detailActions = host.Q<VisualElement>("detail-actions");
+			_detailLocation = host.Q<Label>("detail-location");
 			_warningLabel = host.Q<Label>("warning-label");
 			_detailToolbar = host.Q<VisualElement>("detail-toolbar");
 			_editorHost = host.Q<VisualElement>("editor-host");
@@ -62,6 +70,16 @@ namespace DTech.DataPersistence.Editor
 			_deleteButton = host.Q<ToolbarButton>("btn-delete");
 
 			_editorField.multiline = true;
+			_editorField.verticalScrollerVisibility = ScrollerVisibility.Auto;
+			if (_editorFont == null)
+			{
+				_editorFont = EditorGUIUtility.Load("Fonts/RobotoMono/RobotoMono-Regular.ttf") as Font;
+			}
+
+			if (_editorFont != null)
+			{
+				_editorField.style.unityFontDefinition = new StyleFontDefinition(_editorFont);
+			}
 			_editorField.RegisterValueChangedCallback(EditorValueChangedHandler);
 			_rawToggle.RegisterValueChangedCallback(RawToggleChangedHandler);
 			_valueToggle.RegisterValueChangedCallback(ValueToggleChangedHandler);
@@ -81,6 +99,8 @@ namespace DTech.DataPersistence.Editor
 			IsDirty = false;
 
 			bool hasRecord = record != null;
+			_detailHeader.style.display = hasRecord ? DisplayStyle.Flex : DisplayStyle.None;
+			_detailActions.style.display = hasRecord ? DisplayStyle.Flex : DisplayStyle.None;
 			_detailToolbar.style.display = hasRecord ? DisplayStyle.Flex : DisplayStyle.None;
 			_editorHost.style.display = hasRecord ? DisplayStyle.Flex : DisplayStyle.None;
 			_detailEmpty.style.display = hasRecord ? DisplayStyle.None : DisplayStyle.Flex;
@@ -89,6 +109,7 @@ namespace DTech.DataPersistence.Editor
 			{
 				_detailTitle.text = string.Empty;
 				_detailMeta.text = string.Empty;
+				_detailLocation.text = string.Empty;
 				SetWarning(string.Empty);
 				SetBuffer(string.Empty);
 				return;
@@ -238,6 +259,7 @@ namespace DTech.DataPersistence.Editor
 
 			string prefix = IsDirty ? "*" : string.Empty;
 			_detailTitle.text = $"{prefix}{_record.Key}";
+			_detailTitle.tooltip = _record.Key;
 		}
 
 		private void UpdateMeta()
@@ -250,9 +272,12 @@ namespace DTech.DataPersistence.Editor
 
 			DateTime timestamp = _record.GetLastWriteDateTime();
 			string time = timestamp == DateTime.MinValue ? "unknown" : timestamp.ToString(TimeFormat);
-			string crypted = _record.IsCrypted ? "encrypted" : "plain";
+			string crypted = !_record.HasEnvelope ? "Unknown format" : _record.IsCrypted ? "Encrypted" : "Plain";
 			string provider = _record.Provider?.GetType().Name ?? "No provider";
-			_detailMeta.text = $"{_record.Location}  ·  {crypted}  ·  {time}  ·  {provider}";
+			_detailMeta.text = $"{crypted}  ·  {time}  ·  {provider}";
+			_detailMeta.tooltip = _detailMeta.text;
+			_detailLocation.text = _record.Location;
+			_detailLocation.tooltip = _record.Location;
 		}
 
 		private void UpdateButtons()

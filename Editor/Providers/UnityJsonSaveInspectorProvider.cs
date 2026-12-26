@@ -14,6 +14,17 @@ namespace DTech.DataPersistence.Editor
 
 		public override ISerializer Serializer => _serializer;
 
+		public override string FormatPayload(SaveInspectorContext context, string serializedPayload)
+		{
+			return SaveJsonPresentation.Format(serializedPayload, true);
+		}
+
+		public override string ParsePayload(SaveInspectorContext context, string displayValue)
+		{
+			return SaveJsonPresentation.Format(displayValue, false);
+		}
+
+
 		public override bool CanInspect(SaveInspectorContext context)
 		{
 			if (string.IsNullOrWhiteSpace(context.RawContent) || !context.RawContent.TrimStart().StartsWith("{", StringComparison.Ordinal))
