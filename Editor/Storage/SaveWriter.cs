@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using UnityEditor;
 using UnityEngine;
 
@@ -8,6 +9,7 @@ namespace DTech.DataPersistence.Editor
 	internal static class SaveWriter
 	{
 		private const string LogPrefix = "[DataPersistence]";
+		private static readonly UTF8Encoding _strictUtf8 = new UTF8Encoding(true, true);
 
 		public static bool Exists(SaveRecord record)
 		{
@@ -28,28 +30,24 @@ namespace DTech.DataPersistence.Editor
 				return false;
 			}
 
-			if (record.Source == SaveSource.File)
+			try
 			{
-				try
+				if (record.Source == SaveSource.File)
 				{
-					if (!File.Exists(record.WritePath))
-					{
-						return true;
-					}
+					using var stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+					return !string.Equals(ReadFile(stream), record.RawContent, StringComparison.Ordinal);
+				}
 
-					return File.GetLastWriteTimeUtc(record.WritePath).Ticks != record.DiskTicksUtcSnapshot;
-				}
-				catch (Exception)
-				{
-					return false;
-				}
+				return !PlayerPrefs.HasKey(record.Key) ||
+					!string.Equals(PlayerPrefs.GetString(record.Key, null), record.RawContent, StringComparison.Ordinal);
 			}
-
-			string current = PlayerPrefs.GetString(record.Key, null);
-			return !string.Equals(current, record.RawContent, StringComparison.Ordinal);
+			catch (Exception)
+			{
+				return true;
+			}
 		}
 
-		public static bool TryWrite(SaveRecord record, string content, out string error)
+		public static bool TryWrite(SaveRecord record, string content, out string error, bool allowRecreate = false, bool allowOverwrite = false)
 		{
 			if (record == null)
 			{
@@ -84,18 +82,30 @@ namespace DTech.DataPersistence.Editor
 			{
 				if (record.Source == SaveSource.File)
 				{
-					string directory = Path.GetDirectoryName(record.WritePath);
-					if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+					if (!TryWriteFile(record, content, allowRecreate, allowOverwrite, out error))
 					{
-						Directory.CreateDirectory(directory);
+						return false;
 					}
-					
-					File.WriteAllText(record.WritePath, content);
+
 					record.DiskTicksUtcSnapshot = File.GetLastWriteTimeUtc(record.WritePath).Ticks;
 					record.DiskTimestamp = File.GetLastWriteTime(record.WritePath);
 				}
 				else
 				{
+					bool exists = PlayerPrefs.HasKey(record.Key);
+					if (exists)
+					{
+						if (!ValidateCurrent(record, PlayerPrefs.GetString(record.Key, null), out error, allowOverwrite))
+						{
+							return false;
+						}
+					}
+					else if (!allowRecreate)
+					{
+						error = "The save no longer exists. Confirm recreation before writing.";
+						return false;
+					}
+
 					PlayerPrefs.SetString(record.Key, content);
 					PlayerPrefs.Save();
 				}
@@ -134,13 +144,34 @@ namespace DTech.DataPersistence.Editor
 			{
 				if (record.Source == SaveSource.File)
 				{
-					if (File.Exists(record.WritePath))
+					try
 					{
-						File.Delete(record.WritePath);
+						using var stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+						if (!ValidateCurrent(record, ReadFile(stream), out error))
+						{
+							return false;
+						}
 					}
+					catch (FileNotFoundException)
+					{
+						error = null;
+						return true;
+					}
+					catch (DirectoryNotFoundException)
+					{
+						error = null;
+						return true;
+					}
+
+					File.Delete(record.WritePath);
 				}
-				else
+				else if (PlayerPrefs.HasKey(record.Key))
 				{
+					if (!ValidateCurrent(record, PlayerPrefs.GetString(record.Key, null), out error))
+					{
+						return false;
+					}
+
 					PlayerPrefs.DeleteKey(record.Key);
 					PlayerPrefs.Save();
 				}
@@ -148,6 +179,97 @@ namespace DTech.DataPersistence.Editor
 			catch (Exception exception)
 			{
 				error = exception.Message;
+				return false;
+			}
+
+			error = null;
+			return true;
+		}
+
+		private static bool TryWriteFile(SaveRecord record, string content, bool allowRecreate, bool allowOverwrite, out string error)
+		{
+			byte[] bytes = _strictUtf8.GetBytes(content);
+			FileStream stream = null;
+			bool existing = false;
+			try
+			{
+				try
+				{
+					stream = new FileStream(record.WritePath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+					existing = true;
+				}
+				catch (FileNotFoundException)
+				{
+					// Recreate only after the explicit UI confirmation.
+				}
+				catch (DirectoryNotFoundException)
+				{
+				}
+
+				if (existing)
+				{
+					if (!ValidateCurrent(record, ReadFile(stream), out error, allowOverwrite))
+					{
+						return false;
+					}
+				}
+				else
+				{
+					if (!allowRecreate)
+					{
+						error = "The save no longer exists. Confirm recreation before writing.";
+						return false;
+					}
+
+					string directory = Path.GetDirectoryName(record.WritePath);
+					if (!string.IsNullOrEmpty(directory))
+					{
+						Directory.CreateDirectory(directory);
+					}
+
+					// CreateNew refuses to overwrite a save created since the confirmation.
+					stream = new FileStream(record.WritePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+				}
+
+				// Check the current format and write through the same open file handle.
+				stream.Position = 0;
+				stream.Write(bytes, 0, bytes.Length);
+				stream.SetLength(bytes.Length);
+				error = null;
+				return true;
+			}
+			finally
+			{
+				stream?.Dispose();
+			}
+		}
+
+		private static string ReadFile(FileStream stream)
+		{
+			if (stream.Length > FileSaveScanner.MaxContentBytes)
+			{
+				throw new IOException("The current save is too large to verify safely. Refresh the inspector.");
+			}
+
+			// The runtime file provider writes text. Reject malformed UTF-8 without replacement.
+			using var reader = new StreamReader(stream, _strictUtf8, false, 4096, true);
+			return reader.ReadToEnd();
+		}
+
+		private static bool ValidateCurrent(SaveRecord record, string raw, out string error, bool allowOverwrite = true)
+		{
+			var context = new SaveInspectorContext(record.Source, record.Key, record.Location, raw);
+			if (!SaveInspectorProviders.TryResolve(context, out SaveInspectorProvider provider, out _) ||
+				provider.GetType() != record.Provider.GetType() ||
+				!SaveEnvelopeParser.TryParse(provider, context, out _, out _))
+			{
+				error = "The stored save no longer matches the selected provider. Refresh the inspector before editing.";
+				return false;
+			}
+
+			if (!allowOverwrite && !string.Equals(raw, record.RawContent, StringComparison.Ordinal))
+			{
+				error = "The save changed since it was loaded. Confirm overwrite before writing.";
 				return false;
 			}
 

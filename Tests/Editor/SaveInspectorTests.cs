@@ -102,6 +102,105 @@ namespace DTech.DataPersistence.Editor.Tests
 			}
 		}
 
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Writer_RevalidatesCurrentFileBeforeWriteAndDelete(bool otherKnownProvider)
+		{
+			string path = Path.GetTempFileName();
+			try
+			{
+				const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+				File.WriteAllText(path, original);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				Assert.That(record.CanEdit, Is.True);
+
+				string replacement = otherKnownProvider
+					? PrefixedSerializer.Encode(original)
+					: "not a supported save";
+				File.WriteAllText(path, replacement);
+
+				Assert.That(SaveWriter.TryWrite(record, original, out _, allowOverwrite: true), Is.False);
+				Assert.That(SaveWriter.TryDelete(record, out _), Is.False);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(replacement));
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		[Test]
+		public void Writer_RequiresExplicitRecreationAndOverwrite()
+		{
+			string path = Path.GetTempFileName();
+			try
+			{
+				const string raw = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+				const string changed = "{\"Value\":\"different\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+				File.WriteAllText(path, raw);
+				SaveRecord record = Record(raw, path);
+				SaveEnvelopeParser.Apply(record);
+				File.Delete(path);
+				Assert.That(SaveWriter.TryWrite(record, raw, out _), Is.False);
+				Assert.That(File.Exists(path), Is.False);
+				Assert.That(SaveWriter.TryWrite(record, raw, out _, allowRecreate: true), Is.True);
+				File.WriteAllText(path, changed);
+				Assert.That(SaveWriter.TryWrite(record, raw, out _), Is.False);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(changed));
+				Assert.That(SaveWriter.TryWrite(record, raw, out _, allowOverwrite: true), Is.True);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(raw));
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		[TestCase(false)]
+		[TestCase(true)]
+		public void Writer_RevalidatesPlayerPrefsBeforeWriteAndDelete(bool otherKnownProvider)
+		{
+			string key = "DataPersistence.Tests." + Guid.NewGuid().ToString("N");
+			try
+			{
+				const string raw = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+				PlayerPrefs.SetString(key, raw);
+				SaveRecord record = Record(raw);
+				record.Source = SaveSource.PlayerPrefs;
+				record.Key = key;
+				SaveEnvelopeParser.Apply(record);
+				string replacement = otherKnownProvider ? PrefixedSerializer.Encode(raw) : "unknown";
+				PlayerPrefs.SetString(key, replacement);
+				Assert.That(SaveWriter.TryWrite(record, raw, out _, allowOverwrite: true), Is.False);
+				Assert.That(SaveWriter.TryDelete(record, out _), Is.False);
+				Assert.That(PlayerPrefs.GetString(key), Is.EqualTo(replacement));
+			}
+			finally
+			{
+				PlayerPrefs.DeleteKey(key);
+				PlayerPrefs.Save();
+			}
+		}
+
+		[Test]
+		public void DetailPanel_DoesNotRestoreValueFromDifferentProvider()
+		{
+			VisualElement root = CreateRoot();
+			var panel = new SaveDetailPanel(root);
+			const string raw = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			SaveRecord original = Record(raw);
+			SaveEnvelopeParser.Apply(original);
+			SaveRecord replacement = Record(PrefixedSerializer.Encode(raw.Replace("\"Value\":\"{}\"", "\"Value\":\"save64:e30=\"")));
+			SaveEnvelopeParser.Apply(replacement);
+			panel.SetRecord(replacement);
+			string before = panel.CurrentBuffer;
+			Assert.That(panel.RestoreBuffer(1, "{\"Number\":3}", false, original.Provider.GetType().AssemblyQualifiedName), Is.False);
+			Assert.That(panel.CurrentBuffer, Is.EqualTo(before));
+			Assert.That(panel.IsDirty, Is.False);
+			Assert.That(root.Q<ToolbarButton>("btn-save").enabledSelf, Is.False);
+		}
+
 		[Test]
 		public void DetailPanel_UnknownSaveIsReadOnlyAndExplainsProviderRequirement()
 		{
@@ -124,7 +223,7 @@ namespace DTech.DataPersistence.Editor.Tests
 			SaveRecord record = Record("{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}");
 			SaveEnvelopeParser.Apply(record);
 			panel.SetRecord(record);
-			panel.RestoreBuffer(1, "{\"Number\":3}", false);
+			Assert.That(panel.RestoreBuffer(1, "{\"Number\":3}", false, record.Provider.GetType().AssemblyQualifiedName), Is.True);
 
 			Assert.That(panel.CurrentBuffer, Is.EqualTo("{\"Number\":3}"));
 			Assert.That(panel.IsDirty, Is.True);

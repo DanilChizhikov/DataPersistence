@@ -116,11 +116,13 @@ namespace DTech.DataPersistence.Editor
 			UpdateWarning();
 		}
 		
-		public void RestoreBuffer(int mode, string buffer, bool encrypt)
+		public bool RestoreBuffer(int mode, string buffer, bool encrypt, string providerIdentity)
 		{
-			if (_record == null || buffer == null || !_record.CanEdit || (mode == ValueMode && !CanUseValueMode()))
+			if (_record == null || buffer == null || !_record.CanEdit ||
+				!string.Equals(_record.Provider.GetType().AssemblyQualifiedName, providerIdentity, StringComparison.Ordinal) ||
+				(mode == ValueMode && !CanUseValueMode()))
 			{
-				return;
+				return false;
 			}
 
 			_mode = mode;
@@ -128,12 +130,13 @@ namespace DTech.DataPersistence.Editor
 			if (_mode != mode)
 			{
 				// A Value buffer must never be restored into Raw mode after a failed decode.
-				return;
+				return false;
 			}
 
 			_editorField.SetValueWithoutNotify(buffer);
 			_encryptToggle.SetValueWithoutNotify(encrypt);
 			UpdateDirty();
+			return true;
 		}
 
 		public bool ConfirmDiscardIfDirty()
@@ -415,13 +418,15 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			if (!SaveWriter.Exists(_record) && !EditorUtility.DisplayDialog(Title,
+			bool exists = SaveWriter.Exists(_record);
+			if (!exists && !EditorUtility.DisplayDialog(Title,
 					$"'{_record.Key}' no longer exists at {_record.Location}. Recreate it?", "Create", "Cancel"))
 			{
 				return;
 			}
 
-			if (SaveWriter.Exists(_record) && SaveWriter.HasChangedOnDisk(_record) &&
+			bool changed = exists && SaveWriter.HasChangedOnDisk(_record);
+			if (changed &&
 				!EditorUtility.DisplayDialog(Title,
 					$"'{_record.Key}' changed since it was loaded. Overwrite?", "Overwrite", "Cancel"))
 			{
@@ -434,7 +439,7 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			if (!SaveWriter.TryWrite(_record, content, out string writeError))
+			if (!SaveWriter.TryWrite(_record, content, out string writeError, allowRecreate: !exists, allowOverwrite: changed))
 			{
 				EditorUtility.DisplayDialog(Title, $"Failed to save '{_record.Key}':\n{writeError}", "OK");
 				return;

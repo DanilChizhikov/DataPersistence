@@ -8,7 +8,7 @@ namespace DTech.DataPersistence.Editor
 {
 	internal static class FileSaveScanner
 	{
-		private const long MaxContentBytes = 1048576L;
+		internal const long MaxContentBytes = 1048576L;
 		private const int BinaryProbeBytes = 512;
 
 		private static readonly string[] _noiseDirectories =
@@ -160,7 +160,7 @@ namespace DTech.DataPersistence.Editor
 
 			try
 			{
-				record.RawContent = File.ReadAllText(path);
+				record.RawContent = File.ReadAllText(path, new UTF8Encoding(false, true));
 				record.ContentLoaded = true;
 				record.SizeBytes = Encoding.UTF8.GetByteCount(record.RawContent);
 			}

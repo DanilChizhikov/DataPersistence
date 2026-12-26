@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -39,6 +40,7 @@ namespace DTech.DataPersistence.Editor
 		[SerializeField] private bool _pendingEncrypt;
 		[SerializeField] private string _pendingRawSnapshot;
 		[SerializeField] private string _pendingLocation;
+		[SerializeField] private string _pendingProviderIdentity;
 
 		private TwoPaneSplitView _splitter;
 		private ListView _list;
@@ -371,12 +373,34 @@ namespace DTech.DataPersistence.Editor
 			}
 
 			var source = (SaveSource)_pendingSource;
-			if (_listController.TrySelect(source, _pendingKey, _pendingLocation) && _hasPendingBuffer)
+			bool selected = _listController.TrySelect(source, _pendingKey, _pendingLocation);
+			if (_hasPendingBuffer)
 			{
-				if (_detailPanel.Record.RawContent == _pendingRawSnapshot ||
-					EditorUtility.DisplayDialog(Title, "This save changed while the inspector was reloading. Restore your unsaved edits?", "Restore", "Discard"))
+				SaveRecord record = _detailPanel.Record;
+				if (!selected || record == null || !record.CanEdit ||
+					!string.Equals(record.Provider?.GetType().AssemblyQualifiedName, _pendingProviderIdentity, StringComparison.Ordinal))
 				{
-					_detailPanel.RestoreBuffer(_pendingMode, _pendingBuffer, _pendingEncrypt);
+					OfferPendingCopy("This save is unavailable or now uses a different provider. Its unsaved edits cannot be restored safely.");
+				}
+				else
+				{
+					bool restore = record.RawContent == _pendingRawSnapshot;
+					if (!restore)
+					{
+						int choice = EditorUtility.DisplayDialogComplex(Title,
+							"This save changed while the inspector was reloading. Restore your unsaved edits?",
+							"Restore", "Copy edits", "Discard");
+						restore = choice == 0;
+						if (choice == 1)
+						{
+							EditorGUIUtility.systemCopyBuffer = _pendingBuffer;
+						}
+					}
+
+					if (restore && !_detailPanel.RestoreBuffer(_pendingMode, _pendingBuffer, _pendingEncrypt, _pendingProviderIdentity))
+					{
+						OfferPendingCopy("The original display mode is no longer available. Your unsaved edits cannot be restored safely.");
+					}
 				}
 			}
 
@@ -384,7 +408,16 @@ namespace DTech.DataPersistence.Editor
 			_pendingBuffer = null;
 			_pendingRawSnapshot = null;
 			_pendingLocation = null;
+			_pendingProviderIdentity = null;
 			_hasPendingBuffer = false;
+		}
+
+		private void OfferPendingCopy(string message)
+		{
+			if (EditorUtility.DisplayDialog(Title, message, "Copy edits", "Discard"))
+			{
+				EditorGUIUtility.systemCopyBuffer = _pendingBuffer;
+			}
 		}
 
 		private void CapturePendingState()
@@ -402,6 +435,7 @@ namespace DTech.DataPersistence.Editor
 			_pendingEncrypt = _detailPanel.CurrentEncrypt;
 			_pendingBuffer = _hasPendingBuffer ? _detailPanel.CurrentBuffer : null;
 			_pendingRawSnapshot = _hasPendingBuffer ? _detailPanel.Record.RawContent : null;
+			_pendingProviderIdentity = _hasPendingBuffer ? _detailPanel.Record.Provider?.GetType().AssemblyQualifiedName : null;
 		}
 
 		private void SelectionChangedHandler(SaveRecord record)

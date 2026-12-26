@@ -9,8 +9,8 @@
 - Editor-only ``SaveInspectorProvider`` extension point for custom serializers, payload conversion and cryptography; unsupported or ambiguous formats are read-only
 
 ### Fixed
-- Prevent writing unrecognized save envelopes or unverified PlayerPrefs keys
-- Preserve unsaved value edits and distinguish files with the same key when refreshing or reloading
+- Prevent writing or deleting unrecognized save envelopes, changed providers or unverified PlayerPrefs keys
+- Preserve unsaved value edits across reloads only when the provider still matches; offer to copy incompatible edits instead, and distinguish files with the same key
 - Internal ``SaveEntity`` is now visible to ``com.dtech.data-persistence.editor``
 
 ## [0.1.1] - 2025-10-20

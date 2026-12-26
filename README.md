@@ -177,6 +177,7 @@ Open it from `Window > DTech > Data Persistence > Saves`.
 - The built-in provider recognizes the standard `UnityJsonSerializer` envelope with the `Value`, `IsCrypted` and `LastWriteTime` fields.
 - **Value** shows the payload through its matching inspector provider. Encrypted saves use the provider's cryptographer and toolbar password.
 - **Raw** shows the stored text. For known editable formats, raw edits must still match the same provider and deserialize as a valid envelope.
+- Before writing or deleting, the inspector verifies that the current stored save still uses the same provider. Replacing a save with another format requires refreshing the inspector; an overwrite confirmation cannot bypass this check. If unsaved edits cannot be restored after a reload, they can be copied instead.
 - Unknown formats are shown as **read-only Raw** with a message explaining how to add a `SaveInspectorProvider`. Binary or oversized files cannot be loaded by the text scanner. Custom storage outside the supported files and PlayerPrefs is not scanned automatically.
 
 ### Custom Save Inspector Providers
