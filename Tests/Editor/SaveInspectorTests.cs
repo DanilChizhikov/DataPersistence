@@ -17,6 +17,28 @@ namespace DTech.DataPersistence.Editor.Tests
 	internal sealed class SaveInspectorTests
 	{
 		private const string Password = "test-password";
+		private readonly List<string> _temporaryFolders = new List<string>();
+
+		[TearDown]
+		public void DeleteTemporaryFixtures()
+		{
+			foreach (string folder in _temporaryFolders)
+			{
+				Directory.Delete(folder, true);
+			}
+
+			_temporaryFolders.Clear();
+		}
+
+		private string TempSave()
+		{
+			string folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(folder);
+			_temporaryFolders.Add(folder);
+			string path = Path.Combine(folder, "slot.save");
+			File.WriteAllText(path, string.Empty);
+			return path;
+		}
 
 		[TestCase("{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}", true)]
 		[TestCase("{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1,\"Extra\":0}", false)]
@@ -78,7 +100,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		[Test]
 		public void Writer_RejectsUnknownOrChangedFormatWithoutTouchingFile()
 		{
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				const string raw = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
@@ -109,7 +131,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		[TestCase(true)]
 		public void Writer_RevalidatesCurrentFileBeforeWriteAndDelete(bool otherKnownProvider)
 		{
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
@@ -136,7 +158,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		[Test]
 		public void Writer_DeleteOnlyRemovesVerifiedQuarantinedFile()
 		{
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			string quarantine = null;
 			try
 			{
@@ -168,7 +190,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		[TestCase(true)]
 		public void Writer_RestoresUnverifiedQuarantineWithoutOverwritingReplacement(bool restoreConflict)
 		{
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			string quarantine = null;
 			try
 			{
@@ -213,7 +235,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		[Test]
 		public void Writer_RequiresExplicitRecreationAndOverwrite()
 		{
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				const string raw = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
@@ -269,7 +291,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		{
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			string key = "DataPersistence.Tests." + Guid.NewGuid().ToString("N");
 			try
 			{
@@ -305,7 +327,7 @@ namespace DTech.DataPersistence.Editor.Tests
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
 			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":3}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			string recovery = null;
 			try
 			{
@@ -353,7 +375,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		{
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			string staged = null;
 			string recovery = null;
 			try
@@ -468,7 +490,7 @@ namespace DTech.DataPersistence.Editor.Tests
 		{
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				File.WriteAllText(path, original);
@@ -569,7 +591,7 @@ namespace DTech.DataPersistence.Editor.Tests
 
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				File.WriteAllText(path, original);
@@ -600,7 +622,7 @@ namespace DTech.DataPersistence.Editor.Tests
 
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				File.WriteAllText(path, original);
@@ -629,7 +651,7 @@ namespace DTech.DataPersistence.Editor.Tests
 
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				File.WriteAllText(path, original);
@@ -655,12 +677,212 @@ namespace DTech.DataPersistence.Editor.Tests
 		}
 
 		[Test]
+		public void Writer_RevalidatesActualQuarantinedReplacementBeforePublishing()
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":3}";
+			string path = TempSave();
+			File.WriteAllText(path, original);
+			SaveRecord record = Record(original, path);
+			SaveEnvelopeParser.Apply(record);
+			bool wrote = false;
+			bool published = SaveWriter.TryWriteFile(record, edited, false, original, out string error,
+				onStaged: _ =>
+				{
+					File.Delete(path);
+					File.WriteAllText(path, original);
+				},
+				onVerified: moved =>
+				{
+					try
+					{
+						using var writer = new FileStream(moved, FileMode.Open, FileAccess.Write,
+							FileShare.ReadWrite | FileShare.Delete);
+						WriteFixture(writer, newer);
+						wrote = true;
+					}
+					catch (IOException)
+					{
+						// Some runtimes enforce FileShare, others (including macOS Mono) do not.
+					}
+				});
+			Assert.That(published, Is.EqualTo(!wrote), error);
+			Assert.That(File.ReadAllText(path), Is.EqualTo(wrote ? newer : edited));
+		}
+
+		[Test]
+		public void Writer_BackupRetainsLateWritesThroughAnAlreadyOpenHandle()
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":3}";
+			string path = TempSave();
+			File.WriteAllText(path, original);
+			SaveRecord record = Record(original, path);
+			SaveEnvelopeParser.Apply(record);
+			FileStream writer = null;
+			try
+			{
+				Assert.That(SaveWriter.TryWriteFile(record, edited, false, original, out string error,
+					onVerified: moved =>
+					{
+						try
+						{
+							writer = new FileStream(moved, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+						}
+						catch (IOException)
+						{
+							// This is expected on runtimes that enforce the requested sharing mode.
+						}
+					}), Is.True, error);
+				if (writer != null)
+				{
+					WriteFixture(writer, newer);
+				}
+
+				var result = new SaveScanResult();
+				FileSaveScanner.ScanRoot(Path.GetDirectoryName(path), result, new[] { "save" }, false);
+				Assert.That(result.Recoveries.Count, Is.EqualTo(1));
+				Assert.That(result.Recoveries[0].Kind, Is.EqualTo(SaveRecoveryKind.EditedBackup));
+				Assert.That(File.ReadAllText(result.Recoveries[0].RecoveryPath), Is.EqualTo(writer != null ? newer : original));
+				Assert.That(File.ReadAllText(path), Is.EqualTo(edited));
+			}
+			finally
+			{
+				writer?.Dispose();
+			}
+		}
+
+		private static void WriteFixture(FileStream stream, string content)
+		{
+			byte[] bytes = Encoding.UTF8.GetBytes(content);
+			stream.Position = 0;
+			stream.Write(bytes, 0, bytes.Length);
+			stream.SetLength(bytes.Length);
+			stream.Flush(true);
+		}
+
+		[Test]
+		public void Writer_SuccessfulEditAndDeleteRetainDistinctBackupsUntilExplicitCleanup()
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = TempSave();
+			File.WriteAllText(path, original);
+			SaveRecord record = Record(original, path);
+			SaveEnvelopeParser.Apply(record);
+
+			Assert.That(SaveWriter.TryWrite(record, edited, out string error), Is.True, error);
+			Assert.That(SaveWriter.TryDelete(record, out error), Is.True, error);
+			Assert.That(File.Exists(path), Is.False);
+
+			var result = new SaveScanResult();
+			FileSaveScanner.ScanRoot(Path.GetDirectoryName(path), result, new[] { "save" }, false);
+			Assert.That(result.Records, Is.Empty);
+			Assert.That(result.Recoveries.Count, Is.EqualTo(2));
+			SaveRecovery beforeEdit = result.Recoveries.Find(item => item.Kind == SaveRecoveryKind.EditedBackup);
+			SaveRecovery deleted = result.Recoveries.Find(item => item.Kind == SaveRecoveryKind.DeletedBackup);
+			Assert.That(beforeEdit, Is.Not.Null);
+			Assert.That(deleted, Is.Not.Null);
+			Assert.That(File.ReadAllText(beforeEdit.RecoveryPath), Is.EqualTo(original));
+			Assert.That(File.ReadAllText(deleted.RecoveryPath), Is.EqualTo(edited));
+
+			Assert.That(deleted.TryRestore(out error), Is.True, error);
+			Assert.That(File.ReadAllText(path), Is.EqualTo(edited));
+			Assert.That(beforeEdit.TryRestore(out _), Is.False);
+			Assert.That(beforeEdit.TryGetInfo(out long size, out DateTime modifiedUtc), Is.True);
+			Assert.That(beforeEdit.TryRemoveBackup(size + 1, modifiedUtc, out _), Is.False);
+			Assert.That(File.Exists(beforeEdit.RecoveryPath), Is.True);
+			Assert.That(beforeEdit.TryRemoveBackup(size, modifiedUtc, out error), Is.True, error);
+			Assert.That(File.Exists(beforeEdit.RecoveryPath), Is.False);
+			Assert.That(File.ReadAllText(path), Is.EqualTo(edited));
+		}
+
+		[Test]
+		public void Writer_ClearsInheritedMacAllowAclBeforeStagingAndRecovery()
+		{
+			if (Application.platform != RuntimePlatform.OSXEditor)
+			{
+				Assert.Ignore("The ACL fixture uses the macOS system utilities.");
+			}
+
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(directory);
+			string path = Path.Combine(directory, "slot.save");
+			try
+			{
+				string inherit = $"+a \"everyone allow read,execute,file_inherit,directory_inherit\" {ProcessRunner.Quote(directory)}";
+				Assert.That(ProcessRunner.TryRun("/bin/chmod", inherit, out _, out string error), Is.True, error);
+				File.WriteAllText(path, original);
+				Assert.That(ProcessRunner.TryRun("/bin/ls", $"-le {ProcessRunner.Quote(path)}",
+					out string inherited, out error), Is.True, error);
+				Assert.That(inherited, Does.Contain("everyone inherited allow"), "Fixture must actually inherit an allow rule.");
+
+				// The original is explicitly private despite its parent's inheritable ACL.
+				Assert.That(ProcessRunner.TryRun("/bin/chmod", $"-N {ProcessRunner.Quote(path)}", out _, out error), Is.True, error);
+				Assert.That(ProcessRunner.TryRun("/bin/chmod", $"600 {ProcessRunner.Quote(path)}", out _, out error), Is.True, error);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+
+				Assert.That(SaveWriter.TryWriteFile(record, edited, false, original, out error,
+					onStaged: pending =>
+					{
+						Assert.That(ProcessRunner.TryRun("/bin/ls", $"-le {ProcessRunner.Quote(pending)}", out string acl,
+							out string aclError), Is.True, aclError);
+						Assert.That(acl, Does.Not.Contain("allow read,execute"));
+					},
+					onQuarantined: moved =>
+					{
+						string recoveryDirectory = Path.GetDirectoryName(moved);
+						Assert.That(ProcessRunner.TryRun("/bin/ls", $"-lde {ProcessRunner.Quote(recoveryDirectory)}",
+							out string acl, out string aclError), Is.True, aclError);
+						Assert.That(acl, Does.Not.Contain("allow read,execute"));
+					}), Is.True, error);
+				Assert.That(File.ReadAllText(path), Is.EqualTo(edited));
+				Assert.That(ProcessRunner.TryRun("/bin/ls", $"-le {ProcessRunner.Quote(path)}",
+					out string finalAcl, out error), Is.True, error);
+				Assert.That(finalAcl, Does.Not.Contain("allow read,execute"));
+			}
+			finally
+			{
+				ProcessRunner.TryRun("/bin/chmod", $"-N {ProcessRunner.Quote(directory)}", out _, out _);
+				Directory.Delete(directory, true);
+			}
+		}
+
+		[Test]
+		public void Writer_MetadataCopyPreservesNewWriteTime()
+		{
+			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
+			const string edited = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
+			string path = TempSave();
+			try
+			{
+				File.WriteAllText(path, original);
+				DateTime previous = DateTime.UtcNow.AddDays(-4);
+				File.SetLastWriteTimeUtc(path, previous);
+				SaveRecord record = Record(original, path);
+				SaveEnvelopeParser.Apply(record);
+				Assert.That(SaveWriter.TryWrite(record, edited, out string error), Is.True, error);
+				Assert.That(File.GetLastWriteTimeUtc(path), Is.GreaterThan(previous.AddDays(1)));
+				Assert.That(File.ReadAllText(path), Is.EqualTo(edited));
+			}
+			finally
+			{
+				File.Delete(path);
+			}
+		}
+
+		[Test]
 		public void Writer_ConfirmedOverwriteDoesNotAcceptLaterSnapshot()
 		{
 			const string original = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":1}";
 			const string confirmed = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":2}";
 			const string newer = "{\"Value\":\"{}\",\"IsCrypted\":false,\"LastWriteTime\":3}";
-			string path = Path.GetTempFileName();
+			string path = TempSave();
 			try
 			{
 				SaveRecord record = Record(original, path);

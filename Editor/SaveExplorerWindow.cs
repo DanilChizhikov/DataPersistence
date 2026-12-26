@@ -407,14 +407,15 @@ namespace DTech.DataPersistence.Editor
 		{
 			_recoveryMenu.menu.ClearItems();
 			_recoveryMenu.style.display = recoveries.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-			_recoveryMenu.text = $"Recovery ({recoveries.Count})";
+			bool interrupted = recoveries.Exists(recovery => recovery.Kind == SaveRecoveryKind.Interrupted);
+			_recoveryMenu.text = $"{(interrupted ? "Recovery" : "Backups")} ({recoveries.Count})";
 			recoveries.Sort((first, second) => string.CompareOrdinal(first.OriginalPath, second.OriginalPath));
 
-			var tooltip = new StringBuilder("Interrupted or conflicting save operations. No files are restored automatically.");
+			var tooltip = new StringBuilder("Previous save versions and interrupted operations. No backups are removed or restored automatically.");
 			for (int i = 0; i < recoveries.Count; i++)
 			{
 				SaveRecovery recovery = recoveries[i];
-				string state = recovery.OriginalExists ? "conflict" : "original missing";
+				string state = RecoveryState(recovery);
 				string section = $"{i + 1}. {Path.GetFileName(recovery.OriginalPath)} ({state})";
 				tooltip.Append("\n\n").Append(DescribeRecovery(recovery));
 				_recoveryMenu.menu.AppendAction(section + "/Show paths", _ =>
@@ -425,17 +426,58 @@ namespace DTech.DataPersistence.Editor
 					EditorUtility.RevealInFinder(recovery.RecoveryPath));
 				_recoveryMenu.menu.AppendAction(section + "/Reveal original location", _ =>
 					EditorUtility.RevealInFinder(recovery.OriginalExists ? recovery.OriginalPath : Path.GetDirectoryName(recovery.OriginalPath)));
+				_recoveryMenu.menu.AppendAction(section + "/Remove backup", _ => RemoveBackup(recovery),
+					_ => recovery.Kind == SaveRecoveryKind.Interrupted ? DropdownMenuAction.Status.Disabled :
+						DropdownMenuAction.Status.Normal);
 			}
 
 			_recoveryMenu.tooltip = tooltip.ToString();
 		}
 
+		private static string RecoveryState(SaveRecovery recovery)
+		{
+			switch (recovery.Kind)
+			{
+				case SaveRecoveryKind.EditedBackup: return "previous version";
+				case SaveRecoveryKind.DeletedBackup: return "deleted save";
+				default: return recovery.OriginalExists ? "conflict" : "interrupted";
+			}
+		}
+
 		private static string DescribeRecovery(SaveRecovery recovery)
 		{
-			string state = recovery.OriginalExists
+			string state = RecoveryState(recovery);
+			string destination = recovery.OriginalExists
 				? "The original path is occupied. Both files are preserved; compare them manually."
-				: "The original is missing. Restore the preserved file only after stopping live writers.";
-			return $"{state}\n\nOriginal: {recovery.OriginalPath}\n\nPreserved: {recovery.RecoveryPath}";
+				: "The original is missing. Stop live writers before restoring the preserved file.";
+			string details = recovery.TryGetInfo(out long size, out DateTime modifiedUtc)
+				? $"\nModified: {modifiedUtc.ToLocalTime():g}  ·  {size} bytes" : string.Empty;
+			return $"{state}: {destination}\n\nOriginal: {recovery.OriginalPath}\n\nPreserved: {recovery.RecoveryPath}{details}";
+		}
+
+		private void RemoveBackup(SaveRecovery recovery)
+		{
+			if (!recovery.TryGetInfo(out long size, out DateTime modifiedUtc))
+			{
+				EditorUtility.DisplayDialog("Save Backup", "The backup is no longer available. Refresh the inspector.", "OK");
+				Refresh();
+				return;
+			}
+
+			if (!EditorUtility.DisplayDialog("Remove Save Backup",
+				$"Permanently remove this preserved file? The original path is not modified. " +
+				$"Stop live writers first. If this is the only remaining copy, its data will be lost.\n\n{DescribeRecovery(recovery)}",
+				"Remove backup", "Cancel"))
+			{
+				return;
+			}
+
+			if (!recovery.TryRemoveBackup(size, modifiedUtc, out string error))
+			{
+				EditorUtility.DisplayDialog("Save Backup", error, "OK");
+			}
+
+			Refresh();
 		}
 
 		private void RestoreRecovery(SaveRecovery recovery)

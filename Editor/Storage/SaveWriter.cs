@@ -212,7 +212,8 @@ namespace DTech.DataPersistence.Editor
 					return false;
 				}
 
-				File.Delete(recovery.RecoveryPath);
+				// Even a moved file may still have a live writer on Unix. Retain it rather
+				// than unlinking an unconditionally confirmed snapshot.
 				deleted = true;
 				return true;
 			}
@@ -231,9 +232,16 @@ namespace DTech.DataPersistence.Editor
 			}
 			finally
 			{
-				if (moved && !deleted)
+				if (moved)
 				{
-					RestoreWithoutOverwrite(recovery, ref error);
+					if (deleted)
+					{
+						recovery.MarkCompleted(SaveRecoveryKind.DeletedBackup);
+					}
+					else
+					{
+						RestoreWithoutOverwrite(recovery, ref error);
+					}
 				}
 
 				recovery?.CleanEmptyDirectory();
@@ -241,7 +249,8 @@ namespace DTech.DataPersistence.Editor
 		}
 
 		internal static bool TryWriteFile(SaveRecord record, string content, bool allowRecreate, string expectedCurrent,
-			out string error, Action<string> onStaged = null, Action<string> onQuarantined = null)
+			out string error, Action<string> onStaged = null, Action<string> onQuarantined = null,
+			Action<string> onVerified = null)
 		{
 			string root = GetRoot(record);
 			string source = Path.GetFullPath(record.WritePath);
@@ -264,11 +273,14 @@ namespace DTech.DataPersistence.Editor
 
 				// Preserve the old write-access precondition. A protected file must not
 				// become editable merely because the directory permits renaming.
-				using var original = allowRecreate ? null :
-					new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
-				if (original != null && !ValidateCurrent(record, ReadFile(original), expectedCurrent, out error))
+				if (!allowRecreate)
 				{
-					return false;
+					using var original = new FileStream(source, FileMode.Open, FileAccess.ReadWrite,
+						FileShare.Read | FileShare.Delete);
+					if (!ValidateCurrent(record, ReadFile(original), expectedCurrent, out error))
+					{
+						return false;
+					}
 				}
 
 				// Create an empty file, restrict access, then complete and flush the write before moving the original.
@@ -278,16 +290,17 @@ namespace DTech.DataPersistence.Editor
 					ownsStaged = true;
 				}
 
-				SaveFileSafety.RestrictStagedFile(staged, original != null ? source : null);
+				SaveFileSafety.RestrictStagedFile(staged, allowRecreate ? null : source);
 				using (var stream = new FileStream(staged, FileMode.Open, FileAccess.Write, FileShare.None))
 				{
 					stream.Write(bytes, 0, bytes.Length);
 					stream.Flush(true);
 				}
 
+				DateTime writtenAt = File.GetLastWriteTimeUtc(staged);
 				onStaged?.Invoke(staged);
 				SaveFileSafety.EnsurePath(root, source, allowRecreate, true);
-				if (original != null)
+				if (!allowRecreate)
 				{
 					// Move the actual file that would be overwritten, not a checked path.
 					// The original name is kept inside a unique sibling recovery directory.
@@ -298,9 +311,11 @@ namespace DTech.DataPersistence.Editor
 					SaveFileSafety.EnsurePath(root, recovery.RecoveryPath, false, true);
 				}
 
+				// Only the quarantined object is authoritative. Request write exclusion,
+				// but do not rely on FileShare being enforced by every runtime/filesystem.
 				using var verified = movedOriginal ?
-					new FileStream(recovery.RecoveryPath, FileMode.Open, FileAccess.Read,
-						FileShare.ReadWrite | FileShare.Delete) : null;
+					new FileStream(recovery.RecoveryPath, FileMode.Open, FileAccess.ReadWrite,
+						FileShare.Read | FileShare.Delete) : null;
 				if (verified != null)
 				{
 					if (!ValidateCurrent(record, ReadFile(verified), expectedCurrent, out error))
@@ -308,7 +323,10 @@ namespace DTech.DataPersistence.Editor
 						return false;
 					}
 
+					onVerified?.Invoke(recovery.RecoveryPath);
 					SaveFileSafety.PreserveMetadata(staged, recovery.RecoveryPath);
+					// Metadata copying must not make an edited file look unchanged to backup tools.
+					File.SetLastWriteTimeUtc(staged, writtenAt);
 					SaveFileSafety.EnsurePath(root, staged, false, true);
 					using var prepared = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
 					using var preparedText = new StreamReader(prepared, _strictUtf8, false);
@@ -320,14 +338,19 @@ namespace DTech.DataPersistence.Editor
 				}
 
 				SaveFileSafety.EnsurePath(root, source, true, true);
+				if (verified != null)
+				{
+					verified.Position = 0;
+					if (!ValidateCurrent(record, ReadFile(verified), expectedCurrent, out error))
+					{
+						return false;
+					}
+				}
+
 				// A concurrent recreation must never be replaced, even if an overwrite was confirmed.
 				SaveFileSafety.MoveWithoutOverwrite(staged, source);
 				published = true;
-				if (movedOriginal)
-				{
-					DeleteTemporary(recovery.RecoveryPath);
-				}
-
+				// Keep the old file even if an existing writer changes its contents later.
 				return true;
 			}
 			catch (Exception exception)
@@ -337,9 +360,16 @@ namespace DTech.DataPersistence.Editor
 			}
 			finally
 			{
-				if (movedOriginal && !published)
+				if (movedOriginal)
 				{
-					RestoreWithoutOverwrite(recovery, ref error);
+					if (published)
+					{
+						recovery.MarkCompleted(SaveRecoveryKind.EditedBackup);
+					}
+					else
+					{
+						RestoreWithoutOverwrite(recovery, ref error);
+					}
 				}
 
 				recovery?.CleanEmptyDirectory();

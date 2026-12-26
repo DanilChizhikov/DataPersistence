@@ -143,6 +143,14 @@ namespace DTech.DataPersistence.Editor
 
 		private static void RestrictUnix(string path, uint mode)
 		{
+			// Darwin allow-ACL entries can grant access independently of chmod mode
+			// bits. Remove inherited entries before any save content reaches the path.
+			if (Application.platform == RuntimePlatform.OSXEditor &&
+				!ProcessRunner.TryRun("/bin/chmod", $"-N {ProcessRunner.Quote(path)}", out _, out string error))
+			{
+				throw new IOException($"Could not remove inherited access rules: {error}");
+			}
+
 			if (Chmod(path, mode) != 0)
 			{
 				throw new IOException($"Could not restrict temporary save permissions: {new Win32Exception(Marshal.GetLastWin32Error()).Message}");
@@ -154,7 +162,14 @@ namespace DTech.DataPersistence.Editor
 		{
 			if (Application.platform == RuntimePlatform.WindowsEditor)
 			{
-				File.Move(source, destination);
+				if (Directory.Exists(source))
+				{
+					Directory.Move(source, destination);
+				}
+				else
+				{
+					File.Move(source, destination);
+				}
 				return;
 			}
 

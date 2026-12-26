@@ -509,7 +509,10 @@ namespace DTech.DataPersistence.Editor
 				return;
 			}
 
-			if (!EditorUtility.DisplayDialog(Title, $"Delete '{_record.Key}'?\n\n{_record.Location}\n\nThis cannot be undone.", "Delete", "Cancel"))
+			string consequence = _record.Source == SaveSource.File
+				? "The file is removed from its original location but kept as a recoverable backup."
+				: "This cannot be undone.";
+			if (!EditorUtility.DisplayDialog(Title, $"Delete '{_record.Key}'?\n\n{_record.Location}\n\n{consequence}", "Delete", "Cancel"))
 			{
 				return;
 			}

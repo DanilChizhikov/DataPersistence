@@ -9,6 +9,7 @@
 - Editor-only ``SaveInspectorProvider`` extension point for custom serializers, payload conversion and cryptography; unsupported or ambiguous formats are read-only
 
 ### Fixed
+- Keep previous file versions and deleted saves as explicit recoverable backups, validate before publication, and preserve modified timestamps and private staging ACLs
 - Recover interrupted file edits from the Save Explorer recovery menu; reject linked or read-only paths and keep replacement files access-restricted
 - Protect save writes and deletion against stale versions and failed file publication; verify Windows editor PlayerPrefs keys and bound external process scanning; reject invalid JSON in Value mode
 - Prevent writing or deleting unrecognized save envelopes, changed providers or unverified PlayerPrefs keys
