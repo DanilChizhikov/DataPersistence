@@ -1,0 +1,18 @@
+{
+    "name": "com.dtech.data-persistence.editor",
+    "rootNamespace": "DTech",
+    "references": [
+        "GUID:2df79e8c768e34f449f3a9d4bb10dca9"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

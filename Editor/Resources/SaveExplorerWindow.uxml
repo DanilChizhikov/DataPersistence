@@ -1,0 +1,91 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements" xmlns:uie="UnityEditor.UIElements"
+         editor-extension-mode="True">
+    <ui:VisualElement name="root" class="dps-root">
+        <ui:VisualElement class="dps-toolbar-host">
+            <uie:Toolbar name="main-toolbar" class="dps-toolbar">
+                <ui:Label text="SAVE EXPLORER" class="dps-window-heading"/>
+                <ui:VisualElement class="dps-tb-spacer"/>
+                <uie:ToolbarButton name="btn-refresh" text="Refresh" class="dps-tb-btn"/>
+                <uie:ToolbarButton name="btn-reveal" text="Reveal" class="dps-tb-btn"
+                                   tooltip="Reveal the selected save in the file browser. For PlayerPrefs the location is copied to the clipboard."/>
+                <ui:VisualElement class="dps-tb-flex"/>
+                <uie:ToolbarMenu name="source-menu" text="Source" class="dps-tb-btn"/>
+                <uie:ToolbarMenu name="ext-menu" text="Types" class="dps-tb-btn"/>
+                <uie:ToolbarToggle name="tgl-system" text="System keys" class="dps-tb-btn"
+                                   tooltip="Show PlayerPrefs keys owned by Unity itself."/>
+            </uie:Toolbar>
+
+            <uie:Toolbar name="search-toolbar" class="dps-toolbar dps-search-toolbar">
+                <uie:ToolbarSearchField name="search-field" class="dps-search-field"
+                                       tooltip="Search save names, paths and content."/>
+                <ui:VisualElement class="dps-tb-spacer"/>
+                <ui:Label name="password-label" text="Password" class="dps-password-label"/>
+                <ui:TextField name="password-field" class="dps-password-field"
+                              tooltip="Password used by the selected save provider."/>
+                <uie:ToolbarToggle name="tgl-show-password" text="Show" class="dps-tb-btn"/>
+            </uie:Toolbar>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="content" class="dps-content">
+            <ui:TwoPaneSplitView name="splitter" class="dps-splitter" orientation="Horizontal"
+                                 fixed-pane-index="0" fixed-pane-initial-dimension="320">
+                <ui:VisualElement name="list-host" class="dps-list-host">
+                    <ui:VisualElement class="dps-sidebar-heading">
+                        <ui:Label text="SAVES" class="dps-section-heading"/>
+                        <ui:VisualElement class="dps-tb-flex"/>
+                        <ui:Label name="list-count" class="dps-muted"/>
+                    </ui:VisualElement>
+                    <ui:VisualElement class="dps-list-content">
+                        <ui:ListView name="list" fixed-item-height="44" class="dps-list"/>
+                        <ui:VisualElement name="empty-hint" class="dps-empty-hint" picking-mode="Ignore">
+                            <ui:Label name="empty-title" text="No saves found" class="dps-empty-title"/>
+                            <ui:Label name="empty-description" text="Try refreshing, changing the source or including other file types." class="dps-empty-description"/>
+                        </ui:VisualElement>
+                    </ui:VisualElement>
+                </ui:VisualElement>
+
+                <ui:VisualElement name="detail-host" class="dps-detail-host">
+                    <ui:VisualElement name="detail-header" class="dps-detail-header">
+                        <ui:Label name="detail-title" class="dps-detail-title"/>
+                        <ui:Label name="detail-meta" class="dps-detail-meta"/>
+                        <ui:Label name="detail-location" class="dps-detail-location"/>
+                    </ui:VisualElement>
+
+                    <uie:Toolbar name="detail-toolbar" class="dps-toolbar dps-detail-toolbar">
+                        <uie:ToolbarToggle name="tgl-mode-value" text="Value" class="dps-mode-toggle"
+                                           tooltip="Show the payload through its matching Save Inspector provider."/>
+                        <uie:ToolbarToggle name="tgl-mode-raw" text="Raw" class="dps-mode-toggle"
+                                           tooltip="Show stored text. Unknown formats are read-only."/>
+                        <ui:VisualElement class="dps-tb-spacer"/>
+                        <uie:ToolbarToggle name="tgl-encrypt" text="Encrypt" class="dps-tb-btn"
+                                           tooltip="Encrypt the payload when saving in Value mode."/>
+                        <ui:VisualElement class="dps-tb-flex"/>
+                        <uie:ToolbarButton name="btn-copy" text="Copy" class="dps-tb-btn"/>
+                    </uie:Toolbar>
+
+                    <ui:Label name="warning-label" class="dps-warning"/>
+                    <ui:VisualElement name="editor-host" class="dps-editor-host">
+                        <ui:TextField name="editor-field" multiline="true" class="dps-editor-field"/>
+                    </ui:VisualElement>
+                    <uie:Toolbar name="detail-actions" class="dps-toolbar dps-detail-actions">
+                        <uie:ToolbarButton name="btn-delete" text="Delete" class="dps-tb-btn dps-danger"/>
+                        <ui:VisualElement class="dps-tb-flex"/>
+                        <uie:ToolbarButton name="btn-revert" text="Revert" class="dps-tb-btn"/>
+                        <uie:ToolbarButton name="btn-save" text="Save" class="dps-tb-btn dps-primary"/>
+                    </uie:Toolbar>
+                    <ui:VisualElement name="detail-empty" class="dps-detail-empty">
+                        <ui:Label text="Select a save" class="dps-empty-title"/>
+                        <ui:Label text="Inspect its stored data, provider and editable value here." class="dps-empty-description"/>
+                    </ui:VisualElement>
+                </ui:VisualElement>
+            </ui:TwoPaneSplitView>
+        </ui:VisualElement>
+
+        <ui:VisualElement name="footer" class="dps-footer">
+            <ui:Label name="footer-label" class="dps-footer-label"/>
+            <ui:VisualElement class="dps-tb-flex"/>
+            <ui:Label name="notice-label" class="dps-notice-label"/>
+            <uie:ToolbarMenu name="recovery-menu" text="Recovery" class="dps-recovery-menu"/>
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>
