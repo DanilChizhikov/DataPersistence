@@ -70,7 +70,11 @@ namespace DTech.DataPersistence.Editor
 			_deleteButton = host.Q<ToolbarButton>("btn-delete");
 
 			_editorField.multiline = true;
+#if UNITY_2023_1_OR_NEWER
 			_editorField.verticalScrollerVisibility = ScrollerVisibility.Auto;
+#else
+			_editorField.SetVerticalScrollerVisibility(ScrollerVisibility.Auto);
+#endif
 			if (_editorFont == null)
 			{
 				_editorFont = EditorGUIUtility.Load("Fonts/RobotoMono/RobotoMono-Regular.ttf") as Font;

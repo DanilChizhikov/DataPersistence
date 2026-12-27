@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
@@ -11,12 +12,14 @@ using Microsoft.Win32;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
+using UnityEngine.TestTools;
 
 namespace DTech.DataPersistence.Editor.Tests
 {
 	internal sealed class SaveInspectorTests
 	{
 		private const string Password = "test-password";
+		private static readonly bool[] _encryptionModes = { false, true };
 		private readonly List<string> _temporaryFolders = new List<string>();
 
 		[TearDown]
@@ -59,9 +62,20 @@ namespace DTech.DataPersistence.Editor.Tests
 			}
 		}
 
-		[TestCase(false)]
-		[TestCase(true)]
-		public async Task CustomSerializer_RoundTripsThroughRuntimeAndInspector(bool encrypt)
+		[UnityTest]
+		public IEnumerator CustomSerializer_RoundTripsThroughRuntimeAndInspector(
+			[ValueSource(nameof(_encryptionModes))] bool encrypt)
+		{
+			Task task = RoundTripThroughRuntimeAndInspectorAsync(encrypt);
+			while (!task.IsCompleted)
+			{
+				yield return null;
+			}
+
+			task.GetAwaiter().GetResult();
+		}
+
+		private async Task RoundTripThroughRuntimeAndInspectorAsync(bool encrypt)
 		{
 			var storage = new MemoryStorage();
 			var crypto = new AesCryptographer(new AesConfig(Password));
@@ -1000,6 +1014,18 @@ namespace DTech.DataPersistence.Editor.Tests
 			Assert.That(content, Is.Null);
 			Assert.That(error, Does.Contain("valid JSON"));
 			Assert.That(SaveJsonPresentation.Format(input, true), Is.EqualTo(input));
+		}
+
+		[Test]
+		public void DetailPanel_UsesAutomaticVerticalScrolling()
+		{
+			VisualElement root = CreateRoot();
+			new SaveDetailPanel(root);
+			TextField editor = root.Q<TextField>("editor-field");
+			Assert.That(editor.multiline, Is.True);
+			ScrollView scrollView = editor.Q<ScrollView>();
+			Assert.That(scrollView, Is.Not.Null);
+			Assert.That(scrollView.verticalScrollerVisibility, Is.EqualTo(ScrollerVisibility.Auto));
 		}
 
 		[Test]
